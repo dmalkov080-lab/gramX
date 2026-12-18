@@ -2,11 +2,39 @@
 
 
 
+
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
 
 const SUPABASE_URL = "https://vuroddzspugvodsmrbby.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_N-aYa28YZGYW-Jxb5_5Gxg_0a_JGTjf";
 const BUCKET = "chat-media";
+
+// ВСТАВЬ СЮДА СВОЙ ПАРОЛЬ METERED
+const METERED_PASSWORD = "e9r02S46XmV57goI";
+
+const ICE_SERVERS = [
+  { urls: "stun:stun.relay.metered.ca:80" },
+  {
+    urls: "turn:global.relay.metered.ca:80",
+    username: "8e15d7480e0f01476d879056",
+    credential: METERED_PASSWORD
+  },
+  {
+    urls: "turn:global.relay.metered.ca:80?transport=tcp",
+    username: "8e15d7480e0f01476d879056",
+    credential: METERED_PASSWORD
+  },
+  {
+    urls: "turn:global.relay.metered.ca:443",
+    username: "8e15d7480e0f01476d879056",
+    credential: METERED_PASSWORD
+  },
+  {
+    urls: "turns:global.relay.metered.ca:443?transport=tcp",
+    username: "8e15d7480e0f01476d879056",
+    credential: METERED_PASSWORD
+  }
+];
 
 const $ = id => document.getElementById(id);
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -33,7 +61,9 @@ let isCaller = false;
 let muted = false;
 let cameraOff = false;
 let facingMode = "user";
+
 let pendingCandidates = [];
+let incomingCandidates = [];
 let outgoingCandidates = [];
 let signalingReady = false;
 
@@ -59,7 +89,7 @@ function escapeText(value) {
   }[c]));
 }
 
-// ПРОФИЛЬ И ИНТЕРФЕЙС
+// ПРОФИЛЬ
 
 function showApp() {
   $("auth").classList.add("hidden");
@@ -107,7 +137,7 @@ async function loadProfile() {
   }
 }
 
-// ПОЛУЧЕНИЕ СОБЕСЕДНИКА
+// СОБЕСЕДНИК
 
 async function getFriendId(conversationId) {
   const { data, error } = await supabase
@@ -168,7 +198,6 @@ async function refreshChats() {
       `<strong>${escapeText(title)}</strong><span>Открыть переписку</span>`;
 
     b.onclick = () => openConversation(id, title, friendId, b);
-
     list.append(b);
   }
 
@@ -183,7 +212,6 @@ async function openConversation(id, title, friendId, button) {
   activeConversation = id;
   activeFriend = friendId || null;
 
-  // Повторно получаем ID собеседника, если он не был передан
   if (!activeFriend) {
     try {
       activeFriend = await getFriendId(id);
@@ -205,7 +233,6 @@ async function openConversation(id, title, friendId, button) {
   $("photoButton").disabled = false;
   $("voiceButton").disabled = false;
 
-  // Включаем звонки только для чата с другим пользователем
   $("audioCallButton").disabled = !activeFriend;
   $("videoCallButton").disabled = !activeFriend;
 
@@ -622,8 +649,6 @@ async function sendSignal(type, payload = null) {
   if (error) throw error;
 }
 
-// ОТПРАВКА НАКОПЛЕННЫХ ICE-КАНДИДАТОВ
-
 async function flushOutgoingCandidates() {
   signalingReady = true;
 
@@ -646,14 +671,12 @@ async function getMedia(mode) {
   });
 }
 
-// СОЗДАНИЕ WEBRTC СОЕДИНЕНИЯ
+// WEBRTC
 
 function createPeer() {
   peer = new RTCPeerConnection({
-    iceServers: [
-      { urls: "stun:stun.l.google.com:19302" },
-      { urls: "stun:stun1.l.google.com:19302" }
-    ]
+    iceServers: ICE_SERVERS,
+    iceCandidatePoolSize: 10
   });
 
   remoteStream = new MediaStream();
@@ -718,7 +741,7 @@ function createPeer() {
   );
 }
 
-// ДОБАВЛЕНИЕ ОЖИДАЮЩИХ КАНДИДАТОВ
+// ICE-КАНДИДАТЫ
 
 async function addPendingCandidates() {
   if (!peer?.remoteDescription) return;
@@ -735,11 +758,12 @@ async function addPendingCandidates() {
   }
 }
 
-// ОБРАБОТКА ВХОДЯЩИХ СИГНАЛОВ
+// ВХОДЯЩИЕ СИГНАЛЫ
 
 async function handleSignal(signal) {
   if (!signal || signal.sender_id === user.id) return;
 
+  // ВХОДЯЩИЙ ЗВОНОК
   if (signal.signal_type === "offer") {
     if (currentCall || incomingCall) return;
 
@@ -761,8 +785,43 @@ async function handleSignal(signal) {
     return;
   }
 
+  // ICE-КАНДИДАТЫ
+  if (signal.signal_type === "ice") {
+    if (currentCall && signal.call_id === currentCall.id) {
+      if (peer?.remoteDescription) {
+        try {
+          await peer.addIceCandidate(
+            new RTCIceCandidate(signal.payload)
+          );
+        } catch (error) {
+          console.warn("ICE:", error);
+        }
+      } else {
+        pendingCandidates.push(signal.payload);
+      }
+      return;
+    }
+
+    if (incomingCall && signal.call_id === incomingCall.id) {
+      incomingCandidates.push({
+        callId: signal.call_id,
+        candidate: signal.payload
+      });
+      return;
+    }
+
+    // Кандидат мог прийти раньше самого offer
+    incomingCandidates.push({
+      callId: signal.call_id,
+      candidate: signal.payload
+    });
+
+    return;
+  }
+
   if (!currentCall || signal.call_id !== currentCall.id) return;
 
+  // ОТВЕТ НА ЗВОНОК
   if (signal.signal_type === "answer" && isCaller) {
     await peer.setRemoteDescription(
       new RTCSessionDescription(signal.payload.sdp)
@@ -773,20 +832,7 @@ async function handleSignal(signal) {
     setCallStatus("Соединяем...");
   }
 
-  if (signal.signal_type === "ice") {
-    if (peer?.remoteDescription) {
-      try {
-        await peer.addIceCandidate(
-          new RTCIceCandidate(signal.payload)
-        );
-      } catch (error) {
-        console.warn("ICE:", error);
-      }
-    } else {
-      pendingCandidates.push(signal.payload);
-    }
-  }
-
+  // ЗАВЕРШЕНИЕ ИЛИ ОТКЛОНЕНИЕ
   if (
     signal.signal_type === "hangup" ||
     signal.signal_type === "reject"
@@ -801,7 +847,7 @@ async function handleSignal(signal) {
   }
 }
 
-// ПОДПИСКА НА ВХОДЯЩИЕ ЗВОНКИ
+// ПОДПИСКА НА ЗВОНКИ
 
 async function startSignalListener() {
   if (signalChannel) {
@@ -846,9 +892,18 @@ async function startCall(mode) {
     return notify("Звонки не поддерживаются в этом браузере.");
   }
 
+  if (
+    !METERED_PASSWORD ||
+    METERED_PASSWORD === "ВСТАВЬ_СВОЙ_METERED_PASSWORD"
+  ) {
+    return notify("Сначала вставь пароль Metered в app.js.");
+  }
+
   callMode = mode;
   isCaller = true;
+
   pendingCandidates = [];
+  incomingCandidates = [];
   outgoingCandidates = [];
   signalingReady = false;
 
@@ -905,7 +960,14 @@ async function acceptCall() {
 
   callMode = call.mode;
   isCaller = false;
-  pendingCandidates = [];
+
+  pendingCandidates = incomingCandidates
+    .filter(item => item.callId === call.id)
+    .map(item => item.candidate);
+
+  incomingCandidates = incomingCandidates
+    .filter(item => item.callId !== call.id);
+
   outgoingCandidates = [];
   signalingReady = false;
 
@@ -953,6 +1015,9 @@ async function declineCall() {
   incomingCall = null;
   hideIncoming();
 
+  incomingCandidates = incomingCandidates
+    .filter(item => item.callId !== call.id);
+
   const { error } = await supabase.from("call_signals").insert({
     call_id: call.id,
     conversation_id: call.conversationId,
@@ -970,7 +1035,6 @@ async function declineCall() {
 async function cleanupCall(sendHangup = true) {
   const oldCall = currentCall;
 
-  // Отправляем сигнал до сброса currentCall
   if (sendHangup && oldCall) {
     const { error } = await supabase.from("call_signals").insert({
       call_id: oldCall.id,
@@ -988,6 +1052,7 @@ async function cleanupCall(sendHangup = true) {
   incomingCall = null;
 
   pendingCandidates = [];
+  incomingCandidates = [];
   outgoingCandidates = [];
   signalingReady = false;
 
@@ -1134,7 +1199,7 @@ $("logout").onclick = async () => {
   await supabase.auth.signOut();
 };
 
-// КНОПКИ ИНТЕРФЕЙСА
+// КНОПКИ
 
 $("startChat").onclick = startChat;
 $("sendForm").onsubmit = sendMessage;
@@ -1172,7 +1237,7 @@ $("muteButton").onclick = toggleMute;
 $("cameraButton").onclick = toggleCamera;
 $("switchCameraButton").onclick = switchCamera;
 
-// ЗАПУСК ПРИЛОЖЕНИЯ
+// ЗАПУСК
 
 async function boot() {
   const {
