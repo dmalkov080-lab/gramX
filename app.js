@@ -1,4 +1,5 @@
 
+
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
 
 const SUPABASE_URL = "https://vuroddzspugvodsmrbby.supabase.co";
@@ -6,12 +7,16 @@ const SUPABASE_ANON_KEY = "sb_publishable_N-aYa28YZGYW-Jxb5_5Gxg_0a_JGTjf";
 const BUCKET = "chat-media";
 
 const $ = id => document.getElementById(id);
-let supabase, user, profile;
+
+let supabase;
+let user;
+let profile;
 let activeConversation = null;
 let realtimeChannel = null;
 let recorder = null;
 let recordingStream = null;
 let audioChunks = [];
+let sendingMedia = false;
 
 function notify(message) {
   const n = $("notice");
@@ -22,8 +27,11 @@ function notify(message) {
 
 function escapeText(value) {
   return String(value).replace(/[&<>"']/g, c => ({
-    "&": "&amp;", "<": "&lt;", ">": "&gt;",
-    '"': "&quot;", "'": "&#39;"
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;"
   }[c]));
 }
 
@@ -126,6 +134,7 @@ async function openConversation(id, title, button) {
 
   if (realtimeChannel) {
     await supabase.removeChannel(realtimeChannel);
+    realtimeChannel = null;
   }
 
   await loadMessages();
@@ -141,7 +150,9 @@ async function openConversation(id, title, button) {
         filter: `conversation_id=eq.${id}`
       },
       payload => {
-        if (activeConversation === id) renderMessage(payload.new);
+        if (activeConversation === id) {
+          renderMessage(payload.new);
+        }
       }
     )
     .subscribe();
@@ -192,6 +203,7 @@ async function renderMessage(m) {
     } else {
       const audio = document.createElement("audio");
       audio.controls = true;
+      audio.preload = "metadata";
       audio.src = data.signedUrl;
       audio.style.maxWidth = "100%";
       d.append(audio);
@@ -205,8 +217,8 @@ async function renderMessage(m) {
     hour: "2-digit",
     minute: "2-digit"
   });
-  d.append(time);
 
+  d.append(time);
   $("messages").append(d);
   $("messages").scrollTop = $("messages").scrollHeight;
 }
@@ -215,6 +227,7 @@ async function startChat() {
   const username = $("friend").value.trim().toLowerCase();
 
   if (!username) return;
+
   if (username === profile.username) {
     return notify("Нельзя начать чат с самим собой.");
   }
@@ -242,8 +255,10 @@ async function startChat() {
 
     if (match) {
       await refreshChats();
+
       const b = [...$("chatList").children]
         .find(x => x.textContent.includes(friend.username));
+
       return openConversation(row.conversation_id, friend.username, b);
     }
   }
@@ -266,6 +281,7 @@ async function startChat() {
   if (me) return notify(me.message);
 
   await refreshChats();
+
   const b = $("chatList").lastElementChild;
   await openConversation(conv.id, friend.username, b);
   $("friend").value = "";
@@ -294,7 +310,7 @@ async function sendMessage(event) {
 }
 
 async function uploadMedia(file, type) {
-  if (!activeConversation || !file) return;
+  if (!activeConversation || !file || sendingMedia) return;
 
   if (type === "image" && !file.type.startsWith("image/")) {
     return notify("Выбери изображение.");
@@ -304,102 +320,137 @@ async function uploadMedia(file, type) {
     return notify("Неподдерживаемый аудиофайл.");
   }
 
-  const maxSize = 10 * 1024 * 1024;
-  if (file.size > maxSize) {
+  if (file.size > 10 * 1024 * 1024) {
     return notify("Максимальный размер файла — 10 МБ.");
   }
 
+  sendingMedia = true;
+
+  const conversationId = activeConversation;
   const safeName = crypto.randomUUID();
-  const path = `${activeConversation}/${user.id}/${safeName}`;
+  const path = `${conversationId}/${user.id}/${safeName}`;
 
   notify("Загружаю файл...");
 
-  const { error: uploadError } = await supabase.storage
-    .from(BUCKET)
-    .upload(path, file, {
-      contentType: file.type,
-      upsert: false
+  try {
+    const { error: uploadError } = await supabase.storage
+      .from(BUCKET)
+      .upload(path, file, {
+        contentType: file.type,
+        upsert: false
+      });
+
+    if (uploadError) throw uploadError;
+
+    const { error } = await supabase.from("messages").insert({
+      conversation_id: conversationId,
+      sender_id: user.id,
+      body: "",
+      message_type: type,
+      media_path: path
     });
 
-  if (uploadError) return notify(uploadError.message);
+    if (error) {
+      await supabase.storage.from(BUCKET).remove([path]);
+      throw error;
+    }
 
-  const { error } = await supabase.from("messages").insert({
-    conversation_id: activeConversation,
-    sender_id: user.id,
-    body: "",
-    message_type: type,
-    media_path: path
-  });
-
-  if (error) {
-    await supabase.storage.from(BUCKET).remove([path]);
-    return notify(error.message);
+    notify(type === "image" ? "Фотография отправлена!" : "Голосовое отправлено!");
+  } catch (error) {
+    notify("Ошибка отправки: " + error.message);
+  } finally {
+    sendingMedia = false;
   }
-
-  notify("Файл отправлен!");
 }
 
-async function choosePhoto() {
+function choosePhoto() {
   $("photoInput").click();
 }
 
 async function startRecording() {
-  if (!activeConversation) return notify("Сначала открой чат.");
+  if (!activeConversation) {
+    return notify("Сначала открой чат.");
+  }
 
   if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
-    return notify("Запись не поддерживается. Можно отправить аудиофайл.");
+    return notify("Запись не поддерживается этим браузером.");
   }
 
   try {
-    recordingStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    recordingStream = await navigator.mediaDevices.getUserMedia({
+      audio: true
+    });
 
     const options = {};
+
     if (MediaRecorder.isTypeSupported("audio/mp4")) {
       options.mimeType = "audio/mp4";
     } else if (MediaRecorder.isTypeSupported("audio/webm")) {
       options.mimeType = "audio/webm";
     }
 
-    recorder = new MediaRecorder(recordingStream, options);
+    const currentRecorder = new MediaRecorder(recordingStream, options);
+
+    recorder = currentRecorder;
     audioChunks = [];
 
-    recorder.ondataavailable = event => {
-      if (event.data.size) audioChunks.push(event.data);
-    };
-
-    recorder.onstop = async () => {
-      const blob = new Blob(audioChunks, {
-        type: recorder.mimeType || "audio/mp4"
-      });
-
-      recordingStream?.getTracks().forEach(track => track.stop());
-      recordingStream = null;
-
-      if (blob.size) {
-        const extension = blob.type.includes("webm") ? "webm" : "m4a";
-        const file = new File(
-          [blob],
-          `voice-${Date.now()}.${extension}`,
-          { type: blob.type }
-        );
-        await uploadMedia(file, "audio");
+    currentRecorder.ondataavailable = event => {
+      if (event.data && event.data.size > 0) {
+        audioChunks.push(event.data);
       }
     };
 
-    recorder.start();
+    currentRecorder.onerror = event => {
+      notify("Ошибка записи: " + (event.error?.message || "неизвестная ошибка"));
+    };
+
+    currentRecorder.onstop = async () => {
+      const mimeType = currentRecorder.mimeType || "audio/mp4";
+      const blob = new Blob(audioChunks, { type: mimeType });
+
+      recordingStream?.getTracks().forEach(track => track.stop());
+      recordingStream = null;
+      recorder = null;
+      audioChunks = [];
+
+      $("voiceButton").textContent = "🎙 Голос";
+      $("voiceButton").classList.remove("recording");
+
+      if (!blob.size) {
+        return notify("Запись пустая. Попробуй ещё раз.");
+      }
+
+      const extension = mimeType.includes("webm") ? "webm" : "m4a";
+
+      const file = new File(
+        [blob],
+        `voice-${Date.now()}.${extension}`,
+        { type: mimeType }
+      );
+
+      await uploadMedia(file, "audio");
+    };
+
+    currentRecorder.start();
+
     $("voiceButton").textContent = "■ Стоп";
     $("voiceButton").classList.add("recording");
+
     notify("Идёт запись. Нажми ещё раз, чтобы отправить.");
   } catch (error) {
-    notify("Не удалось получить доступ к микрофону: " + error.message);
+    recordingStream?.getTracks().forEach(track => track.stop());
+    recordingStream = null;
+    recorder = null;
+
+    notify("Ошибка микрофона: " + error.message);
   }
 }
 
 function stopRecording() {
   if (recorder && recorder.state === "recording") {
     recorder.stop();
-    recorder = null;
-    $("voiceButton").textContent = "🎙 Голос";
+    $("voiceButton").textContent = "Отправка...";
+    $("voiceButton").disabled = true;
     $("voiceButton").classList.remove("recording");
   }
 }
@@ -411,6 +462,7 @@ async function boot() {
 
   if (session) {
     user = session.user;
+
     try {
       await loadProfile();
       showApp();
@@ -444,7 +496,10 @@ $("signup").onclick = async () => {
   const email = $("email").value.trim();
   const password = $("password").value;
 
-  const { error } = await supabase.auth.signUp({ email, password });
+  const { error } = await supabase.auth.signUp({
+    email,
+    password
+  });
 
   if (error) {
     notify(error.message);
@@ -472,14 +527,16 @@ $("photoButton").onclick = choosePhoto;
 
 $("photoInput").onchange = async event => {
   const file = event.target.files?.[0];
+
   if (file) await uploadMedia(file, "image");
+
   event.target.value = "";
 };
 
 $("voiceButton").onclick = () => {
   if (recorder?.state === "recording") {
     stopRecording();
-  } else {
+  } else if (!recorder) {
     startRecording();
   }
 };
