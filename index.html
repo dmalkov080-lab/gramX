@@ -1,9 +1,95 @@
+
 <!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#090812"><title>gramX</title><link rel="stylesheet" href="style.css"></head>
-<body><div class="shell"><header class="top"><div class="logo">gram<span>X</span></div><div id="account" class="muted">Не выполнен вход</div></header>
-<section id="auth" class="auth card"><h1>Добро пожаловать в gramX</h1><p class="muted">Войди или создай аккаунт, чтобы начать общаться.</p>
-<label>Email<input id="email" type="email" autocomplete="email" placeholder="you@example.com"></label><label>Пароль<input id="password" type="password" autocomplete="current-password" minlength="8" placeholder="Не менее 8 символов"></label><label>Имя пользователя<input id="username" autocomplete="username" placeholder="например, tim_x"></label>
-<div class="actions"><button id="signup">Создать аккаунт</button><button id="login" class="secondary">Войти</button></div><p class="tiny muted">Используй уникальный пароль. Не сообщай его друзьям.</p></section>
-<main id="messenger" class="layout hidden"><aside class="card side"><div class="sidehead"><h2>Сообщения</h2></div><input id="friend" placeholder="Username друга"><button id="startChat" class="secondary full">Начать переписку</button><div id="chatList" class="chatlist"></div><button id="logout" class="logout secondary full">Выйти</button></aside>
-<section class="card conversation"><div class="convhead"><div><h2 id="chatTitle">Выбери чат</h2><div class="muted tiny" id="chatSubtitle">Сообщения синхронизируются онлайн</div></div></div><div id="messages" class="messages"><div class="empty">Выбери существующий чат или начни новый по username.</div></div><form id="sendForm" class="composer"><input id="message" maxlength="4000" placeholder="Написать сообщение…" autocomplete="off" disabled><button id="send" disabled>➤</button></form></section></main>
-<div id="notice" class="notice" role="status"></div><footer class="foot">gramX · ранняя тестовая версия · Не отправляй личные или чувствительные данные.</footer></div><script type="module" src="app.js"></script></body></html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#090812">
+<title>gramX</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="shell">
+
+<header class="top">
+  <div class="logo">gram<span>X</span></div>
+  <div id="account" class="muted">Не выполнен вход</div>
+</header>
+
+<section id="auth" class="auth card">
+  <h1>Добро пожаловать в gramX</h1>
+  <p class="muted">Войди или создай аккаунт, чтобы начать общаться.</p>
+
+  <label>Email
+    <input id="email" type="email" autocomplete="email" placeholder="you@example.com">
+  </label>
+
+  <label>Пароль
+    <input id="password" type="password" autocomplete="current-password" minlength="8" placeholder="Не менее 8 символов">
+  </label>
+
+  <label>Имя пользователя
+    <input id="username" autocomplete="username" placeholder="например, tim_x">
+  </label>
+
+  <div class="actions">
+    <button id="signup">Создать аккаунт</button>
+    <button id="login" class="secondary">Войти</button>
+  </div>
+
+  <p class="tiny muted">Используй уникальный пароль. Не сообщай его друзьям.</p>
+</section>
+
+<main id="messenger" class="layout hidden">
+
+  <aside class="card side">
+    <div class="sidehead">
+      <h2>Сообщения</h2>
+    </div>
+
+    <input id="friend" placeholder="Username друга">
+    <button id="startChat" class="secondary full">Начать переписку</button>
+
+    <div id="chatList" class="chatlist"></div>
+
+    <button id="logout" class="logout secondary full">Выйти</button>
+  </aside>
+
+  <section class="card conversation">
+
+    <div class="convhead">
+      <div>
+        <h2 id="chatTitle">Выбери чат</h2>
+        <div class="muted tiny" id="chatSubtitle">Сообщения синхронизируются онлайн</div>
+      </div>
+    </div>
+
+    <div id="messages" class="messages">
+      <div class="empty">Выбери существующий чат или начни новый по username.</div>
+    </div>
+
+    <div class="media-tools">
+      <button id="photoButton" class="secondary" disabled>📷 Фото</button>
+      <button id="voiceButton" class="secondary" disabled>🎙 Голос</button>
+      <input id="photoInput" type="file" accept="image/*" hidden>
+    </div>
+
+    <form id="sendForm" class="composer">
+      <input id="message" maxlength="4000" placeholder="Написать сообщение…" autocomplete="off" disabled>
+      <button id="send" disabled>➤</button>
+    </form>
+
+  </section>
+</main>
+
+<div id="notice" class="notice" role="status"></div>
+
+<footer class="foot">
+  gramX · ранняя тестовая версия · Не отправляй личные или чувствительные данные.
+</footer>
+
+</div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
