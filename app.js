@@ -1,4 +1,5 @@
 
+
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
 
 // ==========================================
@@ -2763,9 +2764,27 @@ async function sendAIMessage() {
   }
 
   try {
+    // Получаем актуальную сессию пользователя
+    const {
+      data: sessionData,
+      error: sessionError
+    } = await supabase.auth.getSession();
+
+    const accessToken = sessionData?.session?.access_token;
+
+    if (sessionError || !accessToken) {
+      throw new Error(
+        "Нет активной сессии. Выйди из gramX и войди снова."
+      );
+    }
+
+    // Отправляем запрос в Supabase Edge Function
     const { data, error } = await supabase.functions.invoke(
       "rapid-responder",
       {
+        headers: {
+          Authorization: `Bearer ${accessToken}`
+        },
         body: {
           messages: aiHistory.slice(-30)
         }
@@ -2877,6 +2896,9 @@ boot().catch(error => {
   console.error("[gramX] Boot error:", error);
   notify("Ошибка запуска: " + getErrorMessage(error));
 });
+
+
+
 
 
 
