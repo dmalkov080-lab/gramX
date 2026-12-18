@@ -1,5 +1,6 @@
 
 
+
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
 
 // ==========================================
@@ -2764,7 +2765,6 @@ async function sendAIMessage() {
   }
 
   try {
-    // Получаем актуальную сессию пользователя
     const {
       data: sessionData,
       error: sessionError
@@ -2778,7 +2778,8 @@ async function sendAIMessage() {
       );
     }
 
-    // Отправляем запрос в Supabase Edge Function
+    console.log("[gramX AI] Отправка запроса...");
+
     const { data, error } = await supabase.functions.invoke(
       "rapid-responder",
       {
@@ -2792,6 +2793,14 @@ async function sendAIMessage() {
     );
 
     if (error) {
+      console.error("[gramX AI] Error:", error);
+
+      console.error("AI ERROR DETAILS:", {
+        message: error?.message,
+        context: error?.context,
+        status: error?.context?.status
+      });
+
       let details = error.message || "Ошибка вызова функции";
 
       try {
@@ -2823,6 +2832,12 @@ async function sendAIMessage() {
 
   } catch (error) {
     console.error("[gramX AI] Error:", error);
+
+    console.error("AI ERROR DETAILS:", {
+      message: error?.message,
+      context: error?.context,
+      status: error?.context?.status
+    });
 
     aiHistory.push({
       role: "model",
@@ -2896,6 +2911,12 @@ boot().catch(error => {
   console.error("[gramX] Boot error:", error);
   notify("Ошибка запуска: " + getErrorMessage(error));
 });
+
+
+
+
+
+
 
 
 
