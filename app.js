@@ -6,32 +6,31 @@
 
 
 
+
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
 
-// =========================
+// ==========================================
 // gramX — CONFIG
-// =========================
+// ==========================================
 
 const SUPABASE_URL = "https://vuroddzspugvodsmrbby.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_N-aYa28YZGYW-Jxb5_5Gxg_0a_JGTjf";
 const BUCKET = "chat-media";
 
-// Пока только STUN.
-// Для стабильных звонков через разные сети понадобится новый TURN,
-// полученный безопасным способом. Старые раскрытые данные не использовать.
 const ICE_SERVERS = [
   { urls: "stun:stun.relay.metered.ca:80" }
 ];
 
-const $ = id => document.getElementById(id);
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const $ = id => document.getElementById(id);
 
-// =========================
+// ==========================================
 // STATE
-// =========================
+// ==========================================
 
 let user = null;
 let profile = null;
+
 let activeConversation = null;
 let activeFriend = null;
 
@@ -46,6 +45,7 @@ let sendingMedia = false;
 let peer = null;
 let localStream = null;
 let remoteStream = null;
+
 let currentCall = null;
 let incomingCall = null;
 
@@ -68,9 +68,9 @@ try {
   callHistory = [];
 }
 
-// =========================
+// ==========================================
 // HELPERS
-// =========================
+// ==========================================
 
 function notify(message) {
   const n = $("notice");
@@ -84,19 +84,20 @@ function notify(message) {
   n.classList.add("show");
 
   clearTimeout(notify.timer);
+
   notify.timer = setTimeout(() => {
     n.classList.remove("show");
   }, 3500);
 }
 
 function escapeText(value) {
-  return String(value ?? "").replace(/[&<>"']/g, c => ({
+  return String(value ?? "").replace(/[&<>"']/g, char => ({
     "&": "&amp;",
     "<": "&lt;",
     ">": "&gt;",
     '"': "&quot;",
     "'": "&#39;"
-  }[c]));
+  })[char]);
 }
 
 function setText(id, value) {
@@ -107,18 +108,6 @@ function setText(id, value) {
 function setDisabled(id, value) {
   const element = $(id);
   if (element) element.disabled = value;
-}
-
-function showApp() {
-  $("auth")?.classList.add("hidden");
-  $("messenger")?.classList.remove("hidden");
-  setText("account", "@" + (profile?.username || ""));
-}
-
-function showAuth() {
-  $("auth")?.classList.remove("hidden");
-  $("messenger")?.classList.add("hidden");
-  setText("account", "Не выполнен вход");
 }
 
 function formatTime(date) {
@@ -137,9 +126,13 @@ function formatDuration(seconds) {
   return `${minutes}:${String(rest).padStart(2, "0")}`;
 }
 
-// =========================
-// EXTRA INTERFACE STYLES
-// =========================
+function getErrorMessage(error) {
+  return error?.message || String(error || "Неизвестная ошибка");
+}
+
+// ==========================================
+// EXTRA STYLES
+// ==========================================
 
 function installExtraStyles() {
   if ($("gramx-extra-styles")) return;
@@ -148,6 +141,27 @@ function installExtraStyles() {
   style.id = "gramx-extra-styles";
 
   style.textContent = `
+    #chatList .chatitem {
+      display: block;
+      width: 100%;
+      text-align: left;
+      cursor: pointer;
+      border: 0;
+      font: inherit;
+      color: inherit;
+      position: relative;
+      z-index: 1;
+      pointer-events: auto;
+    }
+
+    #chatList .chatitem strong {
+      display: block;
+    }
+
+    #chatList .chatitem.active {
+      background: rgba(51,144,236,.15);
+    }
+
     .bubble {
       position: relative;
       max-width: min(78%, 440px);
@@ -353,10 +367,6 @@ function installExtraStyles() {
       background-attachment: fixed;
     }
 
-    .chatitem.active {
-      background: rgba(51,144,236,.13);
-    }
-
     .bubble img {
       display: block;
       cursor: pointer;
@@ -373,9 +383,21 @@ function installExtraStyles() {
   document.head.append(style);
 }
 
-// =========================
-// PROFILE
-// =========================
+// ==========================================
+// AUTH AND PROFILE
+// ==========================================
+
+function showApp() {
+  $("auth")?.classList.add("hidden");
+  $("messenger")?.classList.remove("hidden");
+  setText("account", "@" + (profile?.username || ""));
+}
+
+function showAuth() {
+  $("auth")?.classList.remove("hidden");
+  $("messenger")?.classList.add("hidden");
+  setText("account", "Не выполнен вход");
+}
 
 async function loadProfile() {
   const { data, error } = await supabase
@@ -410,9 +432,9 @@ async function loadProfile() {
   }
 }
 
-// =========================
-// CHATS
-// =========================
+// ==========================================
+// CHAT DATA
+// ==========================================
 
 async function getFriendId(conversationId) {
   const { data, error } = await supabase
@@ -428,13 +450,17 @@ async function getFriendId(conversationId) {
 }
 
 async function getLastMessage(conversationId) {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("messages")
     .select("body,message_type,created_at")
     .eq("conversation_id", conversationId)
     .order("created_at", { ascending: false })
     .limit(1)
     .maybeSingle();
+
+  if (error) {
+    console.warn("Last message:", error.message);
+  }
 
   if (!data) return "Открыть переписку";
 
@@ -444,58 +470,74 @@ async function getLastMessage(conversationId) {
   return data.body || "Сообщение";
 }
 
+// ==========================================
+// REFRESH CHATS
+// ==========================================
+
 async function refreshChats() {
+  const list = $("chatList");
+
+  if (!list) {
+    console.error("Не найден элемент chatList в index.html");
+    notify("Не найден список чатов. Проверь index.html.");
+    return;
+  }
+
   const { data: members, error } = await supabase
     .from("conversation_members")
     .select("conversation_id")
     .eq("user_id", user.id);
 
   if (error) {
-    notify(error.message);
+    notify("Ошибка загрузки чатов: " + error.message);
     return;
   }
-
-  const list = $("chatList");
-  if (!list) return;
 
   list.innerHTML = "";
 
   for (const row of members || []) {
     const id = row.conversation_id;
-    let friendId = null;
-    let title = "Чат";
 
     try {
-      friendId = await getFriendId(id);
+      const friendId = await getFriendId(id);
+      let title = "Чат";
 
       if (friendId) {
-        const { data: friend } = await supabase
+        const { data: friend, error: friendError } = await supabase
           .from("profiles")
           .select("username,display_name")
           .eq("id", friendId)
           .maybeSingle();
 
+        if (friendError) throw friendError;
+
         title = friend?.display_name || friend?.username || "Пользователь";
       } else {
         title = "Избранное";
       }
+
+      const preview = await getLastMessage(id);
+
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "chatitem";
+      button.dataset.conversation = String(id);
+      button.dataset.friend = friendId || "";
+      button.dataset.title = title;
+
+      const name = document.createElement("strong");
+      name.textContent = title;
+
+      const last = document.createElement("span");
+      last.className = "gramx-chat-preview";
+      last.textContent = preview;
+
+      button.append(name, last);
+      list.append(button);
+
     } catch (error) {
-      console.warn(error);
+      console.error("Ошибка создания чата:", error);
     }
-
-    const preview = await getLastMessage(id);
-
-    const b = document.createElement("button");
-    b.className = "chatitem";
-    b.dataset.conversation = id;
-
-    b.innerHTML = `
-      <strong>${escapeText(title)}</strong>
-      <span class="gramx-chat-preview">${escapeText(preview)}</span>
-    `;
-
-    b.onclick = () => openConversation(id, title, friendId, b);
-    list.append(b);
   }
 
   if (!list.children.length) {
@@ -503,21 +545,35 @@ async function refreshChats() {
   }
 }
 
-async function openConversation(id, title, friendId, button) {
+// ==========================================
+// OPEN CHAT — FIXED
+// ==========================================
+
+async function openConversation(id, title, friendId, button = null) {
+  if (!id) {
+    notify("Не удалось определить переписку.");
+    return;
+  }
+
   activeConversation = id;
   activeFriend = friendId || null;
 
   if (!activeFriend) {
-    activeFriend = await getFriendId(id).catch(() => null);
+    try {
+      activeFriend = await getFriendId(id);
+    } catch (error) {
+      console.error(error);
+    }
   }
 
-  document.querySelectorAll(".chatitem").forEach(x => {
-    x.classList.remove("active");
+  document.querySelectorAll("#chatList .chatitem").forEach(item => {
+    item.classList.remove("active");
   });
 
-  button?.classList.add("active");
+  if (button) button.classList.add("active");
 
-  setText("chatTitle", title);
+  setText("chatTitle", title || "Чат");
+
   setText(
     "chatSubtitle",
     activeFriend ? "gramX · личный чат" : "Избранное"
@@ -530,8 +586,7 @@ async function openConversation(id, title, friendId, button) {
   setDisabled("audioCallButton", !activeFriend);
   setDisabled("videoCallButton", !activeFriend);
 
-  const layout = document.querySelector(".layout");
-  layout?.classList.add("chat-open");
+  document.querySelector(".layout")?.classList.add("chat-open");
 
   if (realtimeChannel) {
     await supabase.removeChannel(realtimeChannel);
@@ -542,24 +597,60 @@ async function openConversation(id, title, friendId, button) {
 
   realtimeChannel = supabase
     .channel("messages-" + id)
-    .on("postgres_changes", {
-      event: "INSERT",
-      schema: "public",
-      table: "messages",
-      filter: `conversation_id=eq.${id}`
-    }, async payload => {
-      if (activeConversation === id) {
-        await renderMessage(payload.new);
-      }
+    .on(
+      "postgres_changes",
+      {
+        event: "INSERT",
+        schema: "public",
+        table: "messages",
+        filter: `conversation_id=eq.${id}`
+      },
+      async payload => {
+        if (activeConversation === id) {
+          await renderMessage(payload.new);
+        }
 
-      refreshChats();
-    })
-    .subscribe();
+        refreshChats();
+      }
+    )
+    .subscribe(status => {
+      console.log("[gramX] Chat realtime:", status);
+    });
 }
 
-// =========================
+// Делегирование событий — обработчик остаётся рабочим,
+// даже когда список чатов полностью перерисовывается.
+function setupChatList() {
+  const list = $("chatList");
+
+  if (!list || list.dataset.gramxListener === "true") return;
+
+  list.dataset.gramxListener = "true";
+
+  list.addEventListener("click", async event => {
+    const button = event.target.closest(".chatitem");
+
+    if (!button || !list.contains(button)) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+
+    const id = button.dataset.conversation;
+    const friendId = button.dataset.friend || null;
+    const title = button.dataset.title || "Чат";
+
+    try {
+      await openConversation(id, title, friendId, button);
+    } catch (error) {
+      console.error("[gramX] Open chat error:", error);
+      notify("Ошибка открытия чата: " + getErrorMessage(error));
+    }
+  });
+}
+
+// ==========================================
 // MESSAGES
-// =========================
+// ==========================================
 
 async function loadMessages() {
   const container = $("messages");
@@ -568,17 +659,21 @@ async function loadMessages() {
   container.innerHTML = "";
   loadedMessages = [];
 
+  const conversationId = activeConversation;
+
   const { data, error } = await supabase
     .from("messages")
     .select("id,sender_id,body,created_at,message_type,media_path")
-    .eq("conversation_id", activeConversation)
+    .eq("conversation_id", conversationId)
     .order("created_at")
     .limit(100);
 
   if (error) {
-    notify(error.message);
+    notify("Не удалось загрузить сообщения: " + error.message);
     return;
   }
+
+  if (activeConversation !== conversationId) return;
 
   loadedMessages = data || [];
 
@@ -587,30 +682,37 @@ async function loadMessages() {
   }
 }
 
-async function renderMessage(m) {
+async function renderMessage(message) {
   if (!$("messages")) return;
 
-  if (document.querySelector(`[data-message="${CSS.escape(String(m.id))}"]`)) {
+  if (
+    [...$("messages").children].some(
+      element => element.dataset.message === String(message.id)
+    )
+  ) {
     return;
   }
 
-  const d = document.createElement("div");
-  const mine = m.sender_id === user.id;
+  const element = document.createElement("div");
+  const mine = message.sender_id === user.id;
 
-  d.className = "bubble " + (mine ? "mine outgoing" : "incoming");
-  d.dataset.message = m.id;
+  element.className = "bubble " + (mine ? "mine outgoing" : "incoming");
+  element.dataset.message = String(message.id);
 
-  const type = m.message_type || "text";
+  const type = message.message_type || "text";
 
-  if ((type === "image" || type === "audio") && m.media_path) {
+  if (
+    (type === "image" || type === "audio") &&
+    message.media_path
+  ) {
     const { data, error } = await supabase.storage
       .from(BUCKET)
-      .createSignedUrl(m.media_path, 3600);
+      .createSignedUrl(message.media_path, 3600);
 
     if (error || !data?.signedUrl) {
       const unavailable = document.createElement("span");
       unavailable.textContent = "Файл недоступен";
-      d.append(unavailable);
+      element.append(unavailable);
     } else if (type === "image") {
       const img = document.createElement("img");
       img.src = data.signedUrl;
@@ -618,41 +720,53 @@ async function renderMessage(m) {
       img.className = "gramx-photo-preview";
       img.loading = "lazy";
 
-      img.onclick = () => {
+      img.addEventListener("click", () => {
         const viewer = document.createElement("div");
         viewer.className = "gramx-panel";
-        viewer.innerHTML = `
-          <div style="max-width:95%;max-height:90vh">
-            <button class="gramx-panel-close" style="float:right">✕</button>
-            <img src="${escapeText(data.signedUrl)}"
-              style="max-width:100%;max-height:80vh;border-radius:16px">
-          </div>
-        `;
 
-        viewer.onclick = () => viewer.remove();
+        const image = document.createElement("img");
+        image.src = data.signedUrl;
+        image.style.cssText =
+          "max-width:100%;max-height:80vh;border-radius:16px";
+
+        const close = document.createElement("button");
+        close.className = "gramx-panel-close";
+        close.textContent = "✕";
+
+        const card = document.createElement("div");
+        card.style.maxWidth = "95%";
+        card.style.maxHeight = "90vh";
+        card.append(close, image);
+
+        viewer.append(card);
+        viewer.addEventListener("click", () => viewer.remove());
         document.body.append(viewer);
-      };
+      });
 
-      d.append(img);
+      element.append(img);
     } else {
-      createVoicePlayer(d, data.signedUrl);
+      createVoicePlayer(element, data.signedUrl);
     }
   } else {
     const text = document.createElement("div");
-    text.textContent = m.body || "";
-    d.append(text);
+    text.textContent = message.body || "";
+    element.append(text);
   }
 
   const time = document.createElement("small");
   time.className = "bubble-time";
-  time.textContent = formatTime(m.created_at);
+  time.textContent = formatTime(message.created_at);
 
-  d.append(time);
-  $("messages").append(d);
+  element.append(time);
+
+  $("messages").append(element);
   $("messages").scrollTop = $("messages").scrollHeight;
 }
 
-// Красивый плеер голосовых сообщений
+// ==========================================
+// VOICE PLAYER
+// ==========================================
+
 function createVoicePlayer(container, url) {
   const wrapper = document.createElement("div");
   wrapper.className = "voice-message";
@@ -673,9 +787,7 @@ function createVoicePlayer(container, url) {
   const wave = document.createElement("div");
   wave.className = "voice-wave";
 
-  // Декоративная форма волны.
-  // Это визуализация, а не анализ настоящей аудиодорожки.
-  for (let i = 0; i <  thirtyBars(); i++) {
+  for (let i = 0; i < 28; i++) {
     const bar = document.createElement("span");
     const height = 7 + Math.round(
       (Math.sin(i * 1.7) + 1) * 9 + Math.random() * 8
@@ -689,12 +801,14 @@ function createVoicePlayer(container, url) {
   duration.className = "voice-duration";
   duration.textContent = "Голосовое сообщение";
 
-  play.onclick = async () => {
+  play.addEventListener("click", async () => {
     if (audio.paused) {
       document.querySelectorAll(".voice-hidden-audio").forEach(other => {
         if (other !== audio) {
           other.pause();
-          const otherButton = other.parentElement?.querySelector(".voice-play");
+          const otherButton =
+            other.parentElement?.querySelector(".voice-play");
+
           if (otherButton) otherButton.textContent = "▶";
         }
       });
@@ -709,7 +823,7 @@ function createVoicePlayer(container, url) {
       audio.pause();
       play.textContent = "▶";
     }
-  };
+  });
 
   audio.onloadedmetadata = () => {
     duration.textContent = formatDuration(audio.duration);
@@ -717,7 +831,10 @@ function createVoicePlayer(container, url) {
 
   audio.ontimeupdate = () => {
     const bars = [...wave.children];
-    const progress = audio.duration ? audio.currentTime / audio.duration : 0;
+    const progress = audio.duration
+      ? audio.currentTime / audio.duration
+      : 0;
+
     const playedCount = Math.floor(progress * bars.length);
 
     bars.forEach((bar, index) => {
@@ -734,45 +851,39 @@ function createVoicePlayer(container, url) {
     [...wave.children].forEach(bar => bar.classList.remove("played"));
   };
 
-  wave.onclick = event => {
+  wave.addEventListener("click", event => {
     if (!Number.isFinite(audio.duration)) return;
 
     const rect = wave.getBoundingClientRect();
+
     const progress = Math.max(
       0,
       Math.min(1, (event.clientX - rect.left) / rect.width)
     );
 
     audio.currentTime = progress * audio.duration;
-  };
+  });
 
   content.append(wave, duration);
   wrapper.append(play, content, audio);
   container.append(wrapper);
 }
 
-function thirtyBars() {
-  return  thirtyBars.count || (thirtyBars.count =  thirtyBarsValue());
-}
-
-function thirtyBarsValue() {
-  return  thirtyBars.length ||  thirtyBarsDefault();
-}
-
-function thirtyBarsDefault() {
-  return 28;
-}
-
-// =========================
+// ==========================================
 // NEW CHAT
-// =========================
+// ==========================================
 
 async function startChat() {
   const username = $("friend")?.value.trim().toLowerCase();
-  if (!username) return;
 
-  if (username === profile.username) {
-    return notify("Нельзя начать чат с самим собой.");
+  if (!username) {
+    notify("Введи username пользователя.");
+    return;
+  }
+
+  if (username === profile?.username) {
+    notify("Нельзя начать чат с самим собой.");
+    return;
   }
 
   const { data: friend, error } = await supabase
@@ -781,8 +892,14 @@ async function startChat() {
     .eq("username", username)
     .maybeSingle();
 
-  if (error || !friend) {
-    return notify("Пользователь не найден.");
+  if (error) {
+    notify("Ошибка поиска: " + error.message);
+    return;
+  }
+
+  if (!friend) {
+    notify("Пользователь не найден.");
+    return;
   }
 
   const { data: mine, error: mineError } = await supabase
@@ -790,64 +907,96 @@ async function startChat() {
     .select("conversation_id")
     .eq("user_id", user.id);
 
-  if (mineError) return notify(mineError.message);
+  if (mineError) {
+    notify(mineError.message);
+    return;
+  }
 
   for (const row of mine || []) {
-    const { data: match } = await supabase
+    const { data: match, error: matchError } = await supabase
       .from("conversation_members")
       .select("user_id")
       .eq("conversation_id", row.conversation_id)
       .eq("user_id", friend.id)
       .maybeSingle();
 
+    if (matchError) {
+      console.warn(matchError);
+      continue;
+    }
+
     if (match) {
       await refreshChats();
-      $("friend").value = "";
+
+      if ($("friend")) $("friend").value = "";
+
+      const button = document.querySelector(
+        `#chatList .chatitem[data-conversation="${CSS.escape(String(row.conversation_id))}"]`
+      );
 
       return openConversation(
         row.conversation_id,
         friend.display_name || friend.username,
-        friend.id
+        friend.id,
+        button
       );
     }
   }
 
-  const { data: conv, error: convError } = await supabase
+  const { data: conversation, error: conversationError } = await supabase
     .from("conversations")
     .insert({ created_by: user.id })
     .select()
     .single();
 
-  if (convError) return notify(convError.message);
+  if (conversationError) {
+    notify("Не удалось создать чат: " + conversationError.message);
+    return;
+  }
 
   const { error: memberError } = await supabase
     .from("conversation_members")
     .insert([
-      { conversation_id: conv.id, user_id: user.id },
-      { conversation_id: conv.id, user_id: friend.id }
+      { conversation_id: conversation.id, user_id: user.id },
+      { conversation_id: conversation.id, user_id: friend.id }
     ]);
 
-  if (memberError) return notify(memberError.message);
+  if (memberError) {
+    notify("Не удалось добавить участников: " + memberError.message);
+    return;
+  }
 
   await refreshChats();
-  $("friend").value = "";
+
+  if ($("friend")) $("friend").value = "";
+
+  const button = document.querySelector(
+    `#chatList .chatitem[data-conversation="${CSS.escape(String(conversation.id))}"]`
+  );
 
   await openConversation(
-    conv.id,
+    conversation.id,
     friend.display_name || friend.username,
-    friend.id
+    friend.id,
+    button
   );
 }
 
-// =========================
+// ==========================================
 // SEND TEXT
-// =========================
+// ==========================================
 
 async function sendMessage(event) {
   event?.preventDefault();
 
   const body = $("message")?.value.trim();
-  if (!body || !activeConversation) return;
+
+  if (!activeConversation) {
+    notify("Сначала открой чат.");
+    return;
+  }
+
+  if (!body) return;
 
   setDisabled("send", true);
 
@@ -860,33 +1009,46 @@ async function sendMessage(event) {
 
   setDisabled("send", false);
 
-  if (error) return notify(error.message);
+  if (error) {
+    notify("Ошибка отправки: " + error.message);
+    return;
+  }
 
   $("message").value = "";
 }
 
-// =========================
-// PHOTOS AND AUDIO UPLOAD
-// =========================
+// ==========================================
+// PHOTO AND AUDIO UPLOAD
+// ==========================================
 
 async function uploadMedia(file, type) {
-  if (!activeConversation || !file || sendingMedia) return;
+  if (!activeConversation) {
+    notify("Сначала открой чат.");
+    return;
+  }
+
+  if (!file || sendingMedia) return;
 
   if (type === "image" && !file.type.startsWith("image/")) {
-    return notify("Выбери изображение.");
+    notify("Выбери изображение.");
+    return;
   }
 
   if (type === "audio" && !file.type.startsWith("audio/")) {
-    return notify("Неподдерживаемый аудиоформат.");
+    notify("Неподдерживаемый аудиоформат.");
+    return;
   }
 
   if (file.size > 10 * 1024 * 1024) {
-    return notify("Максимальный размер файла — 10 МБ.");
+    notify("Максимальный размер файла — 10 МБ.");
+    return;
   }
 
   sendingMedia = true;
+
   const conversationId = activeConversation;
-  const path = `${conversationId}/${user.id}/${crypto.randomUUID()}`;
+  const path =
+    `${conversationId}/${user.id}/${crypto.randomUUID()}`;
 
   notify("Загружаю файл...");
 
@@ -918,7 +1080,7 @@ async function uploadMedia(file, type) {
       : "Голосовое отправлено!");
 
   } catch (error) {
-    notify("Ошибка отправки: " + error.message);
+    notify("Ошибка отправки: " + getErrorMessage(error));
   } finally {
     sendingMedia = false;
   }
@@ -928,9 +1090,9 @@ function choosePhoto() {
   $("photoInput")?.click();
 }
 
-// =========================
+// ==========================================
 // VOICE RECORDING
-// =========================
+// ==========================================
 
 function resetRecordingButton() {
   const button = $("voiceButton");
@@ -943,11 +1105,13 @@ function resetRecordingButton() {
 
 async function startRecording() {
   if (!activeConversation) {
-    return notify("Сначала открой чат.");
+    notify("Сначала открой чат.");
+    return;
   }
 
   if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
-    return notify("Запись не поддерживается этим браузером.");
+    notify("Запись не поддерживается этим браузером.");
+    return;
   }
 
   try {
@@ -973,7 +1137,10 @@ async function startRecording() {
     };
 
     currentRecorder.onerror = event => {
-      notify("Ошибка записи: " + (event.error?.message || "неизвестная ошибка"));
+      notify(
+        "Ошибка записи: " +
+        (event.error?.message || "неизвестная ошибка")
+      );
     };
 
     currentRecorder.onstop = async () => {
@@ -994,7 +1161,8 @@ async function startRecording() {
       resetRecordingButton();
 
       if (!blob.size) {
-        return notify("Аудиоданные не получены.");
+        notify("Аудиоданные не получены.");
+        return;
       }
 
       const extension = mimeType.includes("webm") ? "webm" : "m4a";
@@ -1011,6 +1179,7 @@ async function startRecording() {
     currentRecorder.start(1000);
 
     const button = $("voiceButton");
+
     if (button) {
       button.textContent = "■ Стоп";
       button.classList.add("recording");
@@ -1024,7 +1193,7 @@ async function startRecording() {
     recorder = null;
 
     resetRecordingButton();
-    notify("Ошибка микрофона: " + error.message);
+    notify("Ошибка микрофона: " + getErrorMessage(error));
   }
 }
 
@@ -1036,12 +1205,9 @@ function stopRecording() {
   }
 }
 
-// =========================
-// CALL UI COMPATIBILITY
-// =========================
-
-// В текущем HTML некоторых элементов с такими ID может не быть.
-// Создаём недостающие подписи, чтобы звонки не ломались.
+// ==========================================
+// CALL UI
+// ==========================================
 
 function ensureCallLabels() {
   const incomingCard = document.querySelector(".call-card");
@@ -1087,6 +1253,7 @@ function showIncoming(call) {
   incomingCall = call;
 
   setText("incomingName", call.callerName || "Пользователь");
+
   setText(
     "incomingType",
     call.mode === "video"
@@ -1103,10 +1270,12 @@ function hideIncoming() {
 
 function showCallScreen(name, mode) {
   setText("callName", name || "Пользователь");
+
   setText(
     "callTypeLabel",
     mode === "video" ? "Видеозвонок" : "Аудиозвонок"
   );
+
   setText("callTitle", name || "Звонок");
   setText("callStatus", "Соединение...");
 
@@ -1117,9 +1286,9 @@ function setCallStatus(message) {
   setText("callStatus", message);
 }
 
-// =========================
+// ==========================================
 // CALL SIGNALING
-// =========================
+// ==========================================
 
 async function sendSignal(type, payload = null) {
   if (!currentCall?.recipientId) {
@@ -1168,33 +1337,20 @@ function createPeer() {
   if ($("remoteVideo")) $("remoteVideo").srcObject = remoteStream;
   if ($("remoteAudio")) $("remoteAudio").srcObject = remoteStream;
 
-  peer.onicegatheringstatechange = () => {
-    console.log("[gramX] ICE gathering:", peer?.iceGatheringState);
-  };
-
   peer.oniceconnectionstatechange = () => {
     if (!peer) return;
 
     const state = peer.iceConnectionState;
-    console.log("[gramX] ICE connection:", state);
 
     if (state === "checking") {
       setCallStatus("Проверяем сетевое соединение...");
     } else if (state === "connected" || state === "completed") {
       setCallStatus("На связи");
     } else if (state === "disconnected") {
-      setCallStatus("Сеть нестабильна, восстанавливаем связь...");
+      setCallStatus("Сеть нестабильна...");
     } else if (state === "failed") {
       setCallStatus("Не удалось соединиться. Возможно, нужен TURN-сервер.");
     }
-  };
-
-  peer.onicecandidateerror = event => {
-    console.error("[gramX] ICE candidate error:", {
-      url: event.url,
-      code: event.errorCode,
-      text: event.errorText
-    });
   };
 
   peer.onicecandidate = event => {
@@ -1204,7 +1360,7 @@ function createPeer() {
 
     if (signalingReady) {
       sendSignal("ice", candidate).catch(error => {
-        notify("Ошибка отправки ICE: " + error.message);
+        notify("Ошибка ICE: " + error.message);
       });
     } else {
       outgoingCandidates.push(candidate);
@@ -1232,8 +1388,6 @@ function createPeer() {
 
     if (peer.connectionState === "connected") {
       setCallStatus("На связи");
-    } else if (peer.connectionState === "disconnected") {
-      setCallStatus("Связь прервана...");
     } else if (peer.connectionState === "failed") {
       setCallStatus("Не удалось установить связь. Проверьте сеть и TURN.");
     }
@@ -1244,10 +1398,14 @@ function createPeer() {
   });
 
   if ($("localVideo")) {
-    $("localVideo").srcObject = callMode === "video" ? localStream : null;
+    $("localVideo").srcObject =
+      callMode === "video" ? localStream : null;
   }
 
-  $("videoPlaceholder")?.classList.toggle("hidden", callMode === "video");
+  $("videoPlaceholder")?.classList.toggle(
+    "hidden",
+    callMode === "video"
+  );
 }
 
 async function addPendingCandidates() {
@@ -1260,7 +1418,7 @@ async function addPendingCandidates() {
     try {
       await peer.addIceCandidate(new RTCIceCandidate(candidate));
     } catch (error) {
-      console.warn("[gramX] Candidate rejected:", error);
+      console.warn("Candidate rejected:", error);
     }
   }
 }
@@ -1293,9 +1451,11 @@ async function handleSignal(signal) {
     if (currentCall && signal.call_id === currentCall.id) {
       if (peer?.remoteDescription) {
         try {
-          await peer.addIceCandidate(new RTCIceCandidate(signal.payload));
+          await peer.addIceCandidate(
+            new RTCIceCandidate(signal.payload)
+          );
         } catch (error) {
-          console.warn("[gramX] ICE add error:", error);
+          console.warn("ICE add error:", error);
         }
       } else {
         pendingCandidates.push(signal.payload);
@@ -1316,7 +1476,10 @@ async function handleSignal(signal) {
     setCallStatus("Проверяем сетевое соединение...");
   }
 
-  if (signal.signal_type === "hangup" || signal.signal_type === "reject") {
+  if (
+    signal.signal_type === "hangup" ||
+    signal.signal_type === "reject"
+  ) {
     notify(
       signal.signal_type === "reject"
         ? "Звонок отклонён."
@@ -1335,37 +1498,42 @@ async function startSignalListener() {
 
   signalChannel = supabase
     .channel("calls-for-" + user.id)
-    .on("postgres_changes", {
-      event: "INSERT",
-      schema: "public",
-      table: "call_signals",
-      filter: `recipient_id=eq.${user.id}`
-    }, event => {
-      handleSignal(event.new).catch(error => {
-        notify("Ошибка звонка: " + error.message);
-        console.error("[gramX] Signal error:", error);
-      });
-    })
-    .subscribe(status => {
-      console.log("[gramX] Signaling status:", status);
-    });
+    .on(
+      "postgres_changes",
+      {
+        event: "INSERT",
+        schema: "public",
+        table: "call_signals",
+        filter: `recipient_id=eq.${user.id}`
+      },
+      event => {
+        handleSignal(event.new).catch(error => {
+          notify("Ошибка звонка: " + error.message);
+          console.error(error);
+        });
+      }
+    )
+    .subscribe();
 }
 
-// =========================
-// START / ACCEPT / DECLINE
-// =========================
+// ==========================================
+// START / ACCEPT / DECLINE CALL
+// ==========================================
 
 async function startCall(mode) {
   if (!activeConversation || !activeFriend) {
-    return notify("Сначала открой переписку с пользователем.");
+    notify("Сначала открой переписку с пользователем.");
+    return;
   }
 
   if (currentCall || incomingCall) {
-    return notify("Уже есть активный звонок.");
+    notify("Уже есть активный звонок.");
+    return;
   }
 
   if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) {
-    return notify("Звонки не поддерживаются в этом браузере.");
+    notify("Звонки не поддерживаются в этом браузере.");
+    return;
   }
 
   callMode = mode;
@@ -1401,12 +1569,10 @@ async function startCall(mode) {
     await flushOutgoingCandidates();
 
     setCallStatus("Вызов отправлен. Ожидаем ответа...");
-
     addCallHistory(currentCall.name, mode, "Исходящий");
 
   } catch (error) {
     notify("Не удалось начать звонок: " + error.message);
-    console.error("[gramX] Start call error:", error);
     await cleanupCall(false);
   }
 }
@@ -1460,7 +1626,6 @@ async function acceptCall() {
 
   } catch (error) {
     notify("Не удалось принять звонок: " + error.message);
-    console.error("[gramX] Accept call error:", error);
     await cleanupCall(false);
   }
 }
@@ -1485,9 +1650,9 @@ async function declineCall() {
   if (error) notify(error.message);
 }
 
-// =========================
-// CALL CLEANUP / CONTROLS
-// =========================
+// ==========================================
+// CALL CONTROLS
+// ==========================================
 
 async function cleanupCall(sendHangup = true) {
   const oldCall = currentCall;
@@ -1561,7 +1726,8 @@ function toggleCamera() {
   const tracks = localStream.getVideoTracks();
 
   if (!tracks.length) {
-    return notify("Это аудиозвонок.");
+    notify("Это аудиозвонок.");
+    return;
   }
 
   cameraOff = !cameraOff;
@@ -1578,7 +1744,8 @@ function toggleCamera() {
 
 async function switchCamera() {
   if (!localStream || callMode !== "video") {
-    return notify("Переключение доступно в видеозвонке.");
+    notify("Переключение доступно в видеозвонке.");
+    return;
   }
 
   const oldTrack = localStream.getVideoTracks()[0];
@@ -1591,7 +1758,9 @@ async function switchCamera() {
     });
 
     const newTrack = newStream.getVideoTracks()[0];
-    const sender = peer?.getSenders().find(s => s.track?.kind === "video");
+    const sender = peer?.getSenders().find(
+      item => item.track?.kind === "video"
+    );
 
     if (sender) await sender.replaceTrack(newTrack);
 
@@ -1613,9 +1782,9 @@ async function switchCamera() {
   }
 }
 
-// =========================
+// ==========================================
 // CALL HISTORY
-// =========================
+// ==========================================
 
 function addCallHistory(name, mode, direction) {
   callHistory.unshift({
@@ -1630,63 +1799,13 @@ function addCallHistory(name, mode, direction) {
   try {
     localStorage.setItem("gramx_calls", JSON.stringify(callHistory));
   } catch (error) {
-    console.warn("Call history storage:", error);
+    console.warn(error);
   }
 }
 
-// =========================
-// SEARCH MESSAGES
-// =========================
-
-function openSearchPanel() {
-  if (!activeConversation) {
-    return notify("Сначала открой чат.");
-  }
-
-  openPanel(`
-    <h2>Поиск по чату</h2>
-    <input id="gramxSearchInput"
-      class="gramx-search"
-      placeholder="Введите текст сообщения...">
-    <div id="gramxSearchResults" class="gramx-empty">
-      Поиск по последним 100 сообщениям
-    </div>
-  `);
-
-  const input = $("gramxSearchInput");
-  const results = $("gramxSearchResults");
-
-  input?.addEventListener("input", () => {
-    const query = input.value.trim().toLowerCase();
-
-    if (!query) {
-      results.innerHTML = "Введите запрос";
-      return;
-    }
-
-    const found = loadedMessages.filter(message =>
-      (message.body || "").toLowerCase().includes(query)
-    );
-
-    if (!found.length) {
-      results.innerHTML = "Ничего не найдено";
-      return;
-    }
-
-    results.innerHTML = found.map(message => `
-      <div class="gramx-call-entry">
-        <strong>${escapeText(message.body || "Вложение")}</strong>
-        <div>${escapeText(formatTime(message.created_at))}</div>
-      </div>
-    `).join("");
-  });
-
-  input?.focus();
-}
-
-// =========================
-// PANELS / NAVIGATION
-// =========================
+// ==========================================
+// PANELS
+// ==========================================
 
 function closePanel() {
   $("gramxPanel")?.remove();
@@ -1714,6 +1833,61 @@ function openPanel(content) {
 
   $("gramxPanelClose").onclick = closePanel;
 }
+
+// ==========================================
+// SEARCH
+// ==========================================
+
+function openSearchPanel() {
+  if (!activeConversation) {
+    notify("Сначала открой чат.");
+    return;
+  }
+
+  openPanel(`
+    <h2>Поиск по чату</h2>
+    <input id="gramxSearchInput"
+      class="gramx-search"
+      placeholder="Введите текст сообщения...">
+    <div id="gramxSearchResults" class="gramx-empty">
+      Поиск по последним 100 сообщениям
+    </div>
+  `);
+
+  const input = $("gramxSearchInput");
+  const results = $("gramxSearchResults");
+
+  input?.addEventListener("input", () => {
+    const query = input.value.trim().toLowerCase();
+
+    if (!query) {
+      results.textContent = "Введите запрос";
+      return;
+    }
+
+    const found = loadedMessages.filter(message =>
+      (message.body || "").toLowerCase().includes(query)
+    );
+
+    if (!found.length) {
+      results.textContent = "Ничего не найдено";
+      return;
+    }
+
+    results.innerHTML = found.map(message => `
+      <div class="gramx-call-entry">
+        <strong>${escapeText(message.body || "Вложение")}</strong>
+        <div>${escapeText(formatTime(message.created_at))}</div>
+      </div>
+    `).join("");
+  });
+
+  input?.focus();
+}
+
+// ==========================================
+// NAVIGATION
+// ==========================================
 
 function showCallsTab() {
   const html = callHistory.length
@@ -1748,7 +1922,10 @@ async function showContactsTab() {
     .select("conversation_id")
     .eq("user_id", user.id);
 
-  if (error) return notify(error.message);
+  if (error) {
+    notify(error.message);
+    return;
+  }
 
   const contacts = [];
 
@@ -1771,7 +1948,9 @@ async function showContactsTab() {
     }
   }
 
-  const unique = [...new Map(contacts.map(x => [x.id, x])).values()];
+  const unique = [...new Map(
+    contacts.map(contact => [contact.id, contact])
+  ).values()];
 
   openPanel(`
     <h2>Контакты</h2>
@@ -1787,6 +1966,10 @@ async function showContactsTab() {
     }
   `);
 }
+
+// ==========================================
+// WALLPAPER AND SETTINGS
+// ==========================================
 
 function applyWallpaper(name) {
   const messages = $("messages");
@@ -1840,7 +2023,7 @@ function showSettingsTab() {
 
     <div class="gramx-setting-row">
       <label>Информация</label>
-      <div>gramX · версия 1.0</div>
+      <div>gramX · версия 1.1</div>
       <small>Настройки оформления сохраняются на этом устройстве.</small>
     </div>
   `);
@@ -1865,6 +2048,10 @@ function showSettingsTab() {
 
 function setupNavigation() {
   document.querySelectorAll(".nav-item").forEach(button => {
+    if (button.dataset.gramxListener === "true") return;
+
+    button.dataset.gramxListener = "true";
+
     button.addEventListener("click", () => {
       const tab = button.dataset.tab;
 
@@ -1886,97 +2073,13 @@ function setupNavigation() {
   });
 }
 
-// =========================
-// AUTH
-// =========================
+// ==========================================
+// CHAT SEARCH BUTTON
+// ==========================================
 
-$("signup")?.addEventListener("click", async () => {
-  const email = $("email")?.value.trim();
-  const password = $("password")?.value;
-
-  if (!email || !password) {
-    return notify("Введи почту и пароль.");
-  }
-
-  const { error } = await supabase.auth.signUp({
-    email,
-    password
-  });
-
-  if (error) {
-    notify(error.message);
-  } else {
-    notify("Аккаунт создан. Теперь войди.");
-  }
-});
-
-$("login")?.addEventListener("click", async () => {
-  const { error } = await supabase.auth.signInWithPassword({
-    email: $("email")?.value.trim(),
-    password: $("password")?.value
-  });
-
-  if (error) notify(error.message);
-});
-
-$("logout")?.addEventListener("click", async () => {
-  await cleanupCall(false);
-
-  if (realtimeChannel) {
-    await supabase.removeChannel(realtimeChannel);
-    realtimeChannel = null;
-  }
-
-  if (signalChannel) {
-    await supabase.removeChannel(signalChannel);
-    signalChannel = null;
-  }
-
-  await supabase.auth.signOut();
-});
-
-// =========================
-// BUTTONS
-// =========================
-
-$("startChat")?.addEventListener("click", startChat);
-$("sendForm")?.addEventListener("submit", sendMessage);
-$("photoButton")?.addEventListener("click", choosePhoto);
-
-$("photoInput")?.addEventListener("change", async event => {
-  const file = event.target.files?.[0];
-
-  if (file) await uploadMedia(file, "image");
-
-  event.target.value = "";
-});
-
-$("voiceButton")?.addEventListener("click", () => {
-  if (recorder?.state === "recording") {
-    stopRecording();
-  } else if (!recorder) {
-    startRecording();
-  }
-});
-
-$("audioCallButton")?.addEventListener("click", () => startCall("audio"));
-$("videoCallButton")?.addEventListener("click", () => startCall("video"));
-
-$("acceptButton")?.addEventListener("click", acceptCall);
-$("declineButton")?.addEventListener("click", declineCall);
-$("hangupButton")?.addEventListener("click", () => cleanupCall(true));
-
-$("closeCallButton")?.addEventListener("click", () => {
-  notify("Чтобы завершить звонок, нажми «Завершить».");
-});
-
-$("muteButton")?.addEventListener("click", toggleMute);
-$("cameraButton")?.addEventListener("click", toggleCamera);
-$("switchCameraButton")?.addEventListener("click", switchCamera);
-
-// Дополнительный поиск по чату
 function addChatSearchButton() {
-  const header = document.querySelector(".conversation header") ||
+  const header =
+    document.querySelector(".conversation header") ||
     document.querySelector(".conversation .chat-header");
 
   if (!header || $("gramxSearchButton")) return;
@@ -1986,6 +2089,7 @@ function addChatSearchButton() {
   button.type = "button";
   button.textContent = "⌕";
   button.title = "Поиск по чату";
+
   button.style.cssText = `
     border:0;
     border-radius:50%;
@@ -2002,72 +2106,207 @@ function addChatSearchButton() {
   header.append(button);
 }
 
-// =========================
+// ==========================================
+// AUTH EVENTS
+// ==========================================
+
+function setupAuth() {
+  $("signup")?.addEventListener("click", async () => {
+    const email = $("email")?.value.trim();
+    const password = $("password")?.value;
+
+    if (!email || !password) {
+      notify("Введи почту и пароль.");
+      return;
+    }
+
+    const { error } = await supabase.auth.signUp({
+      email,
+      password
+    });
+
+    if (error) {
+      notify(error.message);
+    } else {
+      notify("Аккаунт создан. Теперь войди.");
+    }
+  });
+
+  $("login")?.addEventListener("click", async () => {
+    const { error } = await supabase.auth.signInWithPassword({
+      email: $("email")?.value.trim(),
+      password: $("password")?.value
+    });
+
+    if (error) notify(error.message);
+  });
+
+  $("logout")?.addEventListener("click", async () => {
+    await cleanupCall(false);
+
+    if (realtimeChannel) {
+      await supabase.removeChannel(realtimeChannel);
+      realtimeChannel = null;
+    }
+
+    if (signalChannel) {
+      await supabase.removeChannel(signalChannel);
+      signalChannel = null;
+    }
+
+    await supabase.auth.signOut();
+  });
+}
+
+// ==========================================
+// BUTTON EVENTS
+// ==========================================
+
+function setupButtons() {
+  $("startChat")?.addEventListener("click", event => {
+    event.preventDefault();
+    startChat().catch(error => {
+      console.error(error);
+      notify("Ошибка создания чата: " + getErrorMessage(error));
+    });
+  });
+
+  $("sendForm")?.addEventListener("submit", sendMessage);
+
+  $("photoButton")?.addEventListener("click", choosePhoto);
+
+  $("photoInput")?.addEventListener("change", async event => {
+    const file = event.target.files?.[0];
+
+    if (file) await uploadMedia(file, "image");
+
+    event.target.value = "";
+  });
+
+  $("voiceButton")?.addEventListener("click", () => {
+    if (recorder?.state === "recording") {
+      stopRecording();
+    } else if (!recorder) {
+      startRecording();
+    }
+  });
+
+  $("audioCallButton")?.addEventListener("click", () => {
+    startCall("audio");
+  });
+
+  $("videoCallButton")?.addEventListener("click", () => {
+    startCall("video");
+  });
+
+  $("acceptButton")?.addEventListener("click", acceptCall);
+  $("declineButton")?.addEventListener("click", declineCall);
+
+  $("hangupButton")?.addEventListener("click", () => {
+    cleanupCall(true);
+  });
+
+  $("closeCallButton")?.addEventListener("click", () => {
+    notify("Чтобы завершить звонок, нажми «Завершить».");
+  });
+
+  $("muteButton")?.addEventListener("click", toggleMute);
+  $("cameraButton")?.addEventListener("click", toggleCamera);
+  $("switchCameraButton")?.addEventListener("click", switchCamera);
+}
+
+// ==========================================
+// AUTH STATE
+// ==========================================
+
+async function handleSession(session) {
+  if (!session) {
+    user = null;
+    profile = null;
+    activeFriend = null;
+    activeConversation = null;
+    loadedMessages = [];
+
+    if (signalChannel) {
+      await supabase.removeChannel(signalChannel);
+      signalChannel = null;
+    }
+
+    if (realtimeChannel) {
+      await supabase.removeChannel(realtimeChannel);
+      realtimeChannel = null;
+    }
+
+    showAuth();
+    return;
+  }
+
+  user = session.user;
+
+  try {
+    await loadProfile();
+
+    showApp();
+
+    setupChatList();
+
+    await refreshChats();
+    await startSignalListener();
+
+  } catch (error) {
+    console.error("[gramX] Session error:", error);
+    notify(getErrorMessage(error));
+  }
+}
+
+// ==========================================
 // BOOT
-// =========================
+// ==========================================
 
 async function boot() {
   installExtraStyles();
   ensureCallLabels();
+
+  setupChatList();
   setupNavigation();
+  setupAuth();
+  setupButtons();
+
   addChatSearchButton();
 
   const savedWallpaper = localStorage.getItem("gramx_wallpaper");
-  if (savedWallpaper) applyWallpaper(savedWallpaper);
 
-  const {
-    data: { session }
-  } = await supabase.auth.getSession();
-
-  if (session) {
-    user = session.user;
-
-    try {
-      await loadProfile();
-      showApp();
-      await refreshChats();
-      await startSignalListener();
-    } catch (error) {
-      notify(error.message);
-    }
+  if (savedWallpaper) {
+    applyWallpaper(savedWallpaper);
   }
 
-  supabase.auth.onAuthStateChange(async (_event, session) => {
-    if (!session) {
-      user = null;
-      profile = null;
-      activeFriend = null;
-      activeConversation = null;
-      loadedMessages = [];
+  const {
+    data: { session },
+    error
+  } = await supabase.auth.getSession();
 
-      if (signalChannel) {
-        await supabase.removeChannel(signalChannel);
-        signalChannel = null;
-      }
+  if (error) {
+    notify("Ошибка авторизации: " + error.message);
+    return;
+  }
 
-      if (realtimeChannel) {
-        await supabase.removeChannel(realtimeChannel);
-        realtimeChannel = null;
-      }
+  await handleSession(session);
 
-      showAuth();
-      return;
-    }
-
-    user = session.user;
-
-    try {
-      await loadProfile();
-      showApp();
-      await refreshChats();
-      await startSignalListener();
-    } catch (error) {
-      notify(error.message);
-    }
+  supabase.auth.onAuthStateChange((_event, session) => {
+    handleSession(session).catch(error => {
+      console.error(error);
+      notify(getErrorMessage(error));
+    });
   });
+
+  console.log("[gramX] Приложение запущено.");
 }
 
-boot();
+boot().catch(error => {
+  console.error("[gramX] Boot error:", error);
+  notify("Ошибка запуска: " + getErrorMessage(error));
+});
+
 
 
 
