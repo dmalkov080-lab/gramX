@@ -22,7 +22,7 @@ function notify(message) {
   const n = $("notice");
   n.textContent = message;
   n.classList.add("show");
-  setTimeout(() => n.classList.remove("show"), 3000);
+  setTimeout(() => n.classList.remove("show"), 4000);
 }
 
 function escapeText(value) {
@@ -317,7 +317,7 @@ async function uploadMedia(file, type) {
   }
 
   if (type === "audio" && !file.type.startsWith("audio/")) {
-    return notify("Неподдерживаемый аудиофайл.");
+    return notify("Неподдерживаемый аудиоформат: " + file.type);
   }
 
   if (file.size > 10 * 1024 * 1024) {
@@ -327,8 +327,7 @@ async function uploadMedia(file, type) {
   sendingMedia = true;
 
   const conversationId = activeConversation;
-  const safeName = crypto.randomUUID();
-  const path = `${conversationId}/${user.id}/${safeName}`;
+  const path = `${conversationId}/${user.id}/${crypto.randomUUID()}`;
 
   notify("Загружаю файл...");
 
@@ -367,13 +366,19 @@ function choosePhoto() {
   $("photoInput").click();
 }
 
+function resetRecordingButton() {
+  $("voiceButton").textContent = "🎙 Голос";
+  $("voiceButton").classList.remove("recording");
+  $("voiceButton").disabled = false;
+}
+
 async function startRecording() {
   if (!activeConversation) {
     return notify("Сначала открой чат.");
   }
 
   if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
-    return notify("Запись не поддерживается этим браузером.");
+    return notify("Safari не поддерживает запись через MediaRecorder.");
   }
 
   try {
@@ -381,18 +386,20 @@ async function startRecording() {
       audio: true
     });
 
-    const options = {};
+    audioChunks = [];
+
+    let options = {};
 
     if (MediaRecorder.isTypeSupported("audio/mp4")) {
-      options.mimeType = "audio/mp4";
+      options = { mimeType: "audio/mp4" };
+    } else if (MediaRecorder.isTypeSupported("audio/webm;codecs=opus")) {
+      options = { mimeType: "audio/webm;codecs=opus" };
     } else if (MediaRecorder.isTypeSupported("audio/webm")) {
-      options.mimeType = "audio/webm";
+      options = { mimeType: "audio/webm" };
     }
 
     const currentRecorder = new MediaRecorder(recordingStream, options);
-
     recorder = currentRecorder;
-    audioChunks = [];
 
     currentRecorder.ondataavailable = event => {
       if (event.data && event.data.size > 0) {
@@ -405,20 +412,28 @@ async function startRecording() {
     };
 
     currentRecorder.onstop = async () => {
-      const mimeType = currentRecorder.mimeType || "audio/mp4";
+      const mimeType =
+        currentRecorder.mimeType ||
+        audioChunks[0]?.type ||
+        "audio/mp4";
+
       const blob = new Blob(audioChunks, { type: mimeType });
+      const chunksCount = audioChunks.length;
 
       recordingStream?.getTracks().forEach(track => track.stop());
       recordingStream = null;
       recorder = null;
       audioChunks = [];
 
-      $("voiceButton").textContent = "🎙 Голос";
-      $("voiceButton").classList.remove("recording");
+      resetRecordingButton();
 
       if (!blob.size) {
-        return notify("Запись пустая. Попробуй ещё раз.");
+        return notify("Аудиоданные не получены. Safari не сохранил запись.");
       }
+
+      notify(
+        `Запись получена: ${Math.round(blob.size / 1024)} КБ. Загружаю...`
+      );
 
       const extension = mimeType.includes("webm") ? "webm" : "m4a";
 
@@ -431,27 +446,34 @@ async function startRecording() {
       await uploadMedia(file, "audio");
     };
 
-    currentRecorder.start();
+    currentRecorder.start(1000);
+
+    notify("Запись началась. Формат: " + (currentRecorder.mimeType || "автоматический"));
 
     $("voiceButton").textContent = "■ Стоп";
     $("voiceButton").classList.add("recording");
 
-    notify("Идёт запись. Нажми ещё раз, чтобы отправить.");
   } catch (error) {
     recordingStream?.getTracks().forEach(track => track.stop());
     recordingStream = null;
     recorder = null;
+    resetRecordingButton();
 
     notify("Ошибка микрофона: " + error.message);
   }
 }
 
 function stopRecording() {
-  if (recorder && recorder.state === "recording") {
+  if (!recorder || recorder.state !== "recording") return;
+
+  $("voiceButton").disabled = true;
+  $("voiceButton").textContent = "Обработка...";
+
+  try {
     recorder.stop();
-    $("voiceButton").textContent = "Отправка...";
-    $("voiceButton").disabled = true;
-    $("voiceButton").classList.remove("recording");
+  } catch (error) {
+    resetRecordingButton();
+    notify("Не удалось остановить запись: " + error.message);
   }
 }
 
@@ -496,10 +518,7 @@ $("signup").onclick = async () => {
   const email = $("email").value.trim();
   const password = $("password").value;
 
-  const { error } = await supabase.auth.signUp({
-    email,
-    password
-  });
+  const { error } = await supabase.auth.signUp({ email, password });
 
   if (error) {
     notify(error.message);
