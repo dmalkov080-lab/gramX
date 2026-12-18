@@ -1,13 +1,4 @@
 
-
-
-
-
-
-
-
-
-
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
 
 // ==========================================
@@ -547,7 +538,7 @@ async function refreshChats() {
 }
 
 // ==========================================
-// OPEN CHAT — FIXED
+// OPEN CHAT
 // ==========================================
 
 async function openConversation(id, title, friendId, button = null) {
@@ -869,7 +860,7 @@ function createVoicePlayer(container, url) {
 }
 
 // ==========================================
-// NEW CHAT — UPDATED
+// NEW CHAT
 // ==========================================
 
 function openNewChatPanel() {
@@ -1236,7 +1227,6 @@ async function startRecording() {
       recordingStream = null;
       recorder = null;
 
-      const chunks = [...audioChunks];
       audioChunks = [];
 
       resetRecordingButton();
@@ -2240,11 +2230,10 @@ function setupAuth() {
 }
 
 // ==========================================
-// BUTTON EVENTS — UPDATED
+// BUTTON EVENTS
 // ==========================================
 
 function setupButtons() {
-  // Кнопка ＋ открывает окно новой переписки.
   const newChatButton =
     document.querySelector('button[title="Новый чат"]') ||
     document.querySelector(".sidehead .round-button");
@@ -2358,6 +2347,489 @@ async function handleSession(session) {
 }
 
 // ==========================================
+// gramX AI — GEMINI CHAT
+// ==========================================
+
+let aiHistory = [];
+let aiBusy = false;
+let aiStorageKey = null;
+
+function installAIStyles() {
+  if ($("gramx-ai-styles")) return;
+
+  const style = document.createElement("style");
+  style.id = "gramx-ai-styles";
+
+  style.textContent = `
+    #gramx-ai-window {
+      position: fixed;
+      inset: 0;
+      z-index: 99999;
+      background: rgba(0,0,0,.65);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+
+    .gramx-ai-panel {
+      width: 100%;
+      max-width: 650px;
+      height: 85vh;
+      max-height: 800px;
+      background: #171522;
+      border: 1px solid #393348;
+      border-radius: 20px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      color: white;
+      font-family: inherit;
+      box-shadow: 0 20px 70px rgba(0,0,0,.35);
+    }
+
+    .gramx-ai-header {
+      padding: 17px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid #393348;
+      gap: 10px;
+    }
+
+    .gramx-ai-title {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 17px;
+      font-weight: 700;
+    }
+
+    .gramx-ai-title span {
+      color: #b58aff;
+      font-size: 22px;
+    }
+
+    .gramx-ai-header-actions {
+      display: flex;
+      gap: 7px;
+    }
+
+    .gramx-ai-messages {
+      flex: 1;
+      overflow-y: auto;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .gramx-ai-message {
+      max-width: 85%;
+      padding: 12px 15px;
+      border-radius: 15px;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      line-height: 1.5;
+      font-size: 14px;
+    }
+
+    .gramx-ai-user {
+      align-self: flex-end;
+      background: #7650bd;
+      border-bottom-right-radius: 5px;
+    }
+
+    .gramx-ai-model {
+      align-self: flex-start;
+      background: #292536;
+      border-bottom-left-radius: 5px;
+    }
+
+    .gramx-ai-footer {
+      display: flex;
+      gap: 8px;
+      padding: 12px;
+      border-top: 1px solid #393348;
+      align-items: flex-end;
+    }
+
+    .gramx-ai-footer textarea {
+      flex: 1;
+      min-width: 0;
+      resize: none;
+      min-height: 44px;
+      max-height: 110px;
+      border: 1px solid #484052;
+      border-radius: 12px;
+      padding: 12px;
+      background: #24202f;
+      color: white;
+      font: inherit;
+      outline: none;
+    }
+
+    .gramx-ai-footer textarea:focus {
+      border-color: #9a72e4;
+    }
+
+    .gramx-ai-footer button,
+    .gramx-ai-header button {
+      border: 0;
+      border-radius: 12px;
+      padding: 10px 15px;
+      background: #8758d5;
+      color: white;
+      cursor: pointer;
+      font: inherit;
+    }
+
+    .gramx-ai-header button {
+      background: #302b3d;
+      font-size: 12px;
+    }
+
+    .gramx-ai-footer button:disabled {
+      opacity: .5;
+      cursor: not-allowed;
+    }
+
+    .gramx-ai-welcome {
+      text-align: center;
+      margin: auto;
+      max-width: 330px;
+      color: #c9c0d8;
+      line-height: 1.6;
+    }
+
+    .gramx-ai-welcome strong {
+      display: block;
+      font-size: 23px;
+      margin-bottom: 8px;
+      color: white;
+    }
+
+    .gramx-ai-error {
+      color: #ffb6b6;
+      background: #3a222b;
+    }
+
+    @media(max-width: 600px) {
+      #gramx-ai-window {
+        padding: 0;
+      }
+
+      .gramx-ai-panel {
+        width: 100%;
+        height: 100%;
+        max-height: none;
+        border-radius: 0;
+      }
+
+      .gramx-ai-message {
+        max-width: 90%;
+      }
+    }
+  `;
+
+  document.head.appendChild(style);
+}
+
+function setupAI() {
+  if ($("gramx-ai-button")) return;
+
+  const header = document.querySelector(".sidehead");
+
+  if (!header) {
+    console.warn("[gramX AI] Не найден .sidehead");
+    return;
+  }
+
+  installAIStyles();
+
+  const button = document.createElement("button");
+  button.id = "gramx-ai-button";
+  button.type = "button";
+  button.className = "round-button";
+  button.textContent = "✦ AI";
+  button.title = "Открыть gramX AI";
+
+  button.style.cssText = `
+    margin-left: 8px;
+    padding: 8px 13px;
+    border-radius: 12px;
+    border: 0;
+    background: #8758d5;
+    color: white;
+    font-weight: 700;
+    cursor: pointer;
+  `;
+
+  button.addEventListener("click", openAIChat);
+  header.appendChild(button);
+}
+
+function loadAIHistory() {
+  if (!aiStorageKey) {
+    aiHistory = [];
+    return;
+  }
+
+  try {
+    const saved = JSON.parse(
+      localStorage.getItem(aiStorageKey) || "[]"
+    );
+
+    aiHistory = Array.isArray(saved)
+      ? saved.filter(item =>
+          item &&
+          ["user", "model"].includes(item.role) &&
+          typeof item.content === "string"
+        )
+      : [];
+
+  } catch {
+    aiHistory = [];
+  }
+}
+
+function saveAIHistory() {
+  if (!aiStorageKey) return;
+
+  try {
+    localStorage.setItem(
+      aiStorageKey,
+      JSON.stringify(aiHistory.slice(-100))
+    );
+  } catch (error) {
+    console.warn("[gramX AI] Не удалось сохранить историю:", error);
+  }
+}
+
+function renderAIHistory() {
+  const messages = $("gramx-ai-messages");
+  if (!messages) return;
+
+  messages.innerHTML = "";
+
+  if (!aiHistory.length) {
+    const welcome = document.createElement("div");
+    welcome.className = "gramx-ai-welcome";
+
+    const title = document.createElement("strong");
+    title.textContent = "✦ gramX AI";
+
+    const description = document.createElement("div");
+    description.textContent =
+      "Привет! Я твой AI-помощник. Задай вопрос, попроси объяснить тему или помоги себе с идеями.";
+
+    welcome.append(title, description);
+    messages.appendChild(welcome);
+    return;
+  }
+
+  aiHistory.forEach(item => {
+    const bubble = document.createElement("div");
+
+    bubble.className =
+      "gramx-ai-message " +
+      (item.role === "user" ? "gramx-ai-user" : "gramx-ai-model");
+
+    bubble.textContent = item.content;
+    messages.appendChild(bubble);
+  });
+
+  messages.scrollTop = messages.scrollHeight;
+}
+
+async function openAIChat() {
+  if (!user) {
+    notify("Сначала войди в аккаунт.");
+    return;
+  }
+
+  if ($("gramx-ai-window")) return;
+
+  aiStorageKey = "gramx_ai_history_" + user.id;
+  loadAIHistory();
+
+  const overlay = document.createElement("div");
+  overlay.id = "gramx-ai-window";
+
+  const panel = document.createElement("div");
+  panel.className = "gramx-ai-panel";
+
+  panel.innerHTML = `
+    <div class="gramx-ai-header">
+      <div class="gramx-ai-title">
+        <span>✦</span>
+        <div>gramX AI</div>
+      </div>
+
+      <div class="gramx-ai-header-actions">
+        <button type="button" id="gramx-ai-clear">Очистить</button>
+        <button type="button" id="gramx-ai-close">✕</button>
+      </div>
+    </div>
+
+    <div class="gramx-ai-messages" id="gramx-ai-messages"></div>
+
+    <div class="gramx-ai-footer">
+      <textarea
+        id="gramx-ai-input"
+        placeholder="Напиши сообщение..."
+        rows="1"
+      ></textarea>
+      <button type="button" id="gramx-ai-send">➤</button>
+    </div>
+  `;
+
+  overlay.appendChild(panel);
+  document.body.appendChild(overlay);
+
+  const input = $("gramx-ai-input");
+  const send = $("gramx-ai-send");
+
+  renderAIHistory();
+
+  send.addEventListener("click", sendAIMessage);
+
+  input.addEventListener("keydown", event => {
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      sendAIMessage();
+    }
+  });
+
+  $("gramx-ai-close").addEventListener("click", () => {
+    overlay.remove();
+  });
+
+  $("gramx-ai-clear").addEventListener("click", () => {
+    if (!confirm("Очистить историю gramX AI?")) return;
+
+    aiHistory = [];
+    saveAIHistory();
+    renderAIHistory();
+  });
+
+  overlay.addEventListener("click", event => {
+    if (event.target === overlay) {
+      overlay.remove();
+    }
+  });
+
+  input.focus();
+}
+
+async function sendAIMessage() {
+  const input = $("gramx-ai-input");
+  const send = $("gramx-ai-send");
+
+  if (!input || !send || aiBusy) return;
+
+  const message = input.value.trim();
+
+  if (!message) return;
+
+  if (!user) {
+    notify("Сессия завершена. Войди снова.");
+    return;
+  }
+
+  aiHistory.push({
+    role: "user",
+    content: message
+  });
+
+  input.value = "";
+  saveAIHistory();
+  renderAIHistory();
+
+  aiBusy = true;
+  send.disabled = true;
+  send.textContent = "…";
+
+  const messages = $("gramx-ai-messages");
+
+  const loading = document.createElement("div");
+  loading.className = "gramx-ai-message gramx-ai-model";
+  loading.id = "gramx-ai-loading";
+  loading.textContent = "Думаю...";
+  messages?.appendChild(loading);
+
+  if (messages) {
+    messages.scrollTop = messages.scrollHeight;
+  }
+
+  try {
+    const { data, error } = await supabase.functions.invoke(
+      "gramx-ai",
+      {
+        body: {
+          messages: aiHistory.slice(-30)
+        }
+      }
+    );
+
+    if (error) {
+      let details = error.message || "Ошибка вызова функции";
+
+      try {
+        const response = error.context;
+
+        if (response && typeof response.json === "function") {
+          const body = await response.json();
+          details = body?.error || details;
+        }
+      } catch {}
+
+      throw new Error(details);
+    }
+
+    if (data?.error) {
+      throw new Error(data.error);
+    }
+
+    if (!data?.answer) {
+      throw new Error("Сервер не вернул ответ.");
+    }
+
+    aiHistory.push({
+      role: "model",
+      content: String(data.answer)
+    });
+
+    saveAIHistory();
+
+  } catch (error) {
+    console.error("[gramX AI] Error:", error);
+
+    aiHistory.push({
+      role: "model",
+      content:
+        "Не удалось получить ответ от AI.\n\n" +
+        getErrorMessage(error)
+    });
+
+    saveAIHistory();
+
+  } finally {
+    aiBusy = false;
+
+    const currentSend = $("gramx-ai-send");
+
+    if (currentSend) {
+      currentSend.disabled = false;
+      currentSend.textContent = "➤";
+    }
+
+    renderAIHistory();
+    $("gramx-ai-input")?.focus();
+  }
+}
+
+// ==========================================
 // BOOT
 // ==========================================
 
@@ -2369,6 +2841,7 @@ async function boot() {
   setupNavigation();
   setupAuth();
   setupButtons();
+  setupAI();
 
   addChatSearchButton();
 
@@ -2404,6 +2877,7 @@ boot().catch(error => {
   console.error("[gramX] Boot error:", error);
   notify("Ошибка запуска: " + getErrorMessage(error));
 });
+
 
 
 
