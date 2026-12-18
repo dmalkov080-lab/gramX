@@ -5,16 +5,20 @@
 
 
 
+
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
+
+// =========================
+// gramX — CONFIG
+// =========================
 
 const SUPABASE_URL = "https://vuroddzspugvodsmrbby.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_N-aYa28YZGYW-Jxb5_5Gxg_0a_JGTjf";
 const BUCKET = "chat-media";
 
-// Старые раскрытые данные Metered не используем.
-// Для восстановления звонков позже настроим безопасную выдачу TURN.
-const METERED_PASSWORD = "";
-
+// Пока только STUN.
+// Для стабильных звонков через разные сети понадобится новый TURN,
+// полученный безопасным способом. Старые раскрытые данные не использовать.
 const ICE_SERVERS = [
   { urls: "stun:stun.relay.metered.ca:80" }
 ];
@@ -22,17 +26,21 @@ const ICE_SERVERS = [
 const $ = id => document.getElementById(id);
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
+// =========================
+// STATE
+// =========================
+
 let user = null;
 let profile = null;
 let activeConversation = null;
 let activeFriend = null;
+
 let realtimeChannel = null;
 let signalChannel = null;
 
 let recorder = null;
 let recordingStream = null;
 let audioChunks = [];
-let recordingStarted = 0;
 let sendingMedia = false;
 
 let peer = null;
@@ -40,6 +48,7 @@ let localStream = null;
 let remoteStream = null;
 let currentCall = null;
 let incomingCall = null;
+
 let callMode = "audio";
 let isCaller = false;
 let muted = false;
@@ -50,158 +59,54 @@ let pendingCandidates = [];
 let outgoingCandidates = [];
 let signalingReady = false;
 
-let allMessages = [];
-let callHistory = JSON.parse(localStorage.getItem("gramx_calls") || "[]");
+let loadedMessages = [];
+let callHistory = [];
+
+try {
+  callHistory = JSON.parse(localStorage.getItem("gramx_calls") || "[]");
+} catch {
+  callHistory = [];
+}
+
+// =========================
+// HELPERS
+// =========================
 
 function notify(message) {
   const n = $("notice");
+
   if (!n) {
-    console.log(message);
+    console.log("[gramX]", message);
     return;
   }
+
   n.textContent = message;
   n.classList.add("show");
-  setTimeout(() => n.classList.remove("show"), 3500);
+
+  clearTimeout(notify.timer);
+  notify.timer = setTimeout(() => {
+    n.classList.remove("show");
+  }, 3500);
 }
 
 function escapeText(value) {
   return String(value ?? "").replace(/[&<>"']/g, c => ({
-    "&": "&amp;", "<": "&lt;", ">": "&gt;",
-    '"': "&quot;", "'": "&#39;"
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;"
   }[c]));
 }
 
 function setText(id, value) {
-  if ($(id)) $(id).textContent = value;
+  const element = $(id);
+  if (element) element.textContent = value;
 }
 
-function addInterfaceStyles() {
-  if ($("gramx-extra-styles")) return;
-
-  const style = document.createElement("style");
-  style.id = "gramx-extra-styles";
-  style.textContent = `
-    .bubble {
-      position:relative;
-      display:flex;
-      flex-direction:column;
-      gap:7px;
-      padding:10px 12px;
-      animation:gramIn .18s ease;
-    }
-    .bubble.mine { align-self:flex-end; background:#d9fdd3; }
-    .bubble:not(.mine) { align-self:flex-start; }
-    @keyframes gramIn {
-      from {opacity:0; transform:translateY(5px)}
-      to {opacity:1; transform:translateY(0)}
-    }
-    .message-time {
-      align-self:flex-end;
-      font-size:10px;
-      color:#82909c;
-    }
-    .voice-player {
-      display:flex;
-      align-items:center;
-      gap:10px;
-      min-width:210px;
-      max-width:280px;
-      padding:3px 0;
-    }
-    .voice-play {
-      width:42px;
-      height:42px;
-      border-radius:50%;
-      flex-shrink:0;
-      background:#3390ec;
-      color:white;
-      font-size:17px;
-      display:grid;
-      place-items:center;
-    }
-    .voice-info { flex:1; min-width:0; }
-    .voice-wave {
-      height:28px;
-      display:flex;
-      align-items:center;
-      gap:2px;
-      cursor:pointer;
-      overflow:hidden;
-    }
-    .voice-wave i {
-      display:block;
-      width:3px;
-      min-width:2px;
-      border-radius:5px;
-      background:#72aee8;
-      height:var(--h);
-    }
-    .voice-wave i.played { background:#1685df; }
-    .voice-duration {
-      display:flex;
-      justify-content:space-between;
-      color:#82909c;
-      font-size:11px;
-      margin-top:3px;
-    }
-    .voice-recording {
-      color:#e34c5b !important;
-      background:#fff0f1 !important;
-      animation:gramPulse 1s infinite;
-    }
-    @keyframes gramPulse {
-      50% {opacity:.55}
-    }
-    .chatitem {
-      width:100%;
-      border:0;
-      text-align:left;
-      background:transparent;
-      color:inherit;
-    }
-    .chatitem strong { display:block; }
-    .chatitem span {
-      display:block;
-      font-size:12px;
-      color:#82909c;
-      margin-top:4px;
-    }
-    .gramx-tab-content {
-      padding:22px;
-      overflow:auto;
-      flex:1;
-      background:#f4f7fa;
-    }
-    .gramx-tab-content h2 { margin-top:0; }
-    .gramx-setting {
-      padding:15px;
-      margin:10px 0;
-      background:white;
-      border-radius:13px;
-    }
-    .gramx-setting button {
-      margin-top:8px;
-    }
-    .gramx-file-preview {
-      max-width:100%;
-      border-radius:12px;
-    }
-    .gramx-attachment {
-      display:flex;
-      gap:10px;
-      align-items:center;
-      margin:5px 0;
-    }
-    .gramx-attachment button {
-      background:#edf4fa;
-      color:#3390ec;
-      padding:10px 13px;
-      border-radius:12px;
-    }
-    .bottom-nav .nav-item.active { color:#3390ec; }
-    .bubble img { cursor:pointer; }
-  `;
-  document.head.append(style);
+function setDisabled(id, value) {
+  const element = $(id);
+  if (element) element.disabled = value;
 }
 
 function showApp() {
@@ -215,6 +120,262 @@ function showAuth() {
   $("messenger")?.classList.add("hidden");
   setText("account", "Не выполнен вход");
 }
+
+function formatTime(date) {
+  return new Date(date).toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit"
+  });
+}
+
+function formatDuration(seconds) {
+  if (!Number.isFinite(seconds)) return "0:00";
+
+  const minutes = Math.floor(seconds / 60);
+  const rest = Math.floor(seconds % 60);
+
+  return `${minutes}:${String(rest).padStart(2, "0")}`;
+}
+
+// =========================
+// EXTRA INTERFACE STYLES
+// =========================
+
+function installExtraStyles() {
+  if ($("gramx-extra-styles")) return;
+
+  const style = document.createElement("style");
+  style.id = "gramx-extra-styles";
+
+  style.textContent = `
+    .bubble {
+      position: relative;
+      max-width: min(78%, 440px);
+      overflow-wrap: anywhere;
+      animation: gramxMessageIn .18s ease-out;
+    }
+
+    .bubble.mine,
+    .bubble.outgoing {
+      margin-left: auto;
+    }
+
+    .bubble:not(.mine) {
+      margin-right: auto;
+    }
+
+    @keyframes gramxMessageIn {
+      from { opacity: 0; transform: translateY(5px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .bubble-time {
+      display: block;
+      text-align: right;
+      font-size: 10px;
+      opacity: .58;
+      margin-top: 6px;
+    }
+
+    .voice-message {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      min-width: 220px;
+      max-width: 310px;
+      padding: 5px 0;
+    }
+
+    .voice-play {
+      border: 0;
+      width: 42px;
+      height: 42px;
+      flex: 0 0 42px;
+      border-radius: 50%;
+      background: var(--primary, #3390ec);
+      color: white;
+      font-size: 17px;
+      cursor: pointer;
+    }
+
+    .voice-content {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .voice-wave {
+      height: 34px;
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      overflow: hidden;
+      cursor: pointer;
+    }
+
+    .voice-wave span {
+      width: 3px;
+      min-width: 3px;
+      border-radius: 5px;
+      height: var(--h);
+      background: #8da3b8;
+      opacity: .8;
+    }
+
+    .voice-wave span.played {
+      background: var(--primary, #3390ec);
+      opacity: 1;
+    }
+
+    .voice-duration {
+      display: block;
+      font-size: 11px;
+      opacity: .65;
+      margin-top: 2px;
+    }
+
+    .voice-hidden-audio {
+      display: none;
+    }
+
+    .gramx-panel {
+      position: fixed;
+      z-index: 999;
+      inset: 0;
+      background: rgba(0,0,0,.42);
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      padding: 16px;
+    }
+
+    .gramx-panel-card {
+      width: min(440px, 100%);
+      max-height: 85vh;
+      overflow-y: auto;
+      background: var(--panel, #fff);
+      color: var(--text, #222);
+      border-radius: 22px;
+      padding: 20px;
+      box-shadow: 0 18px 60px rgba(0,0,0,.2);
+    }
+
+    .gramx-panel-card h2 {
+      margin: 0 0 16px;
+    }
+
+    .gramx-panel-card button,
+    .gramx-panel-card input {
+      font: inherit;
+    }
+
+    .gramx-panel-card button {
+      border: 0;
+      border-radius: 12px;
+      padding: 11px 14px;
+      margin: 4px;
+      cursor: pointer;
+      background: var(--primary, #3390ec);
+      color: white;
+    }
+
+    .gramx-panel-card .secondary {
+      background: rgba(120,130,145,.14);
+      color: inherit;
+    }
+
+    .gramx-panel-close {
+      float: right;
+      background: transparent !important;
+      color: inherit !important;
+      font-size: 22px !important;
+      padding: 0 6px !important;
+    }
+
+    .gramx-setting-row {
+      padding: 12px 0;
+      border-bottom: 1px solid rgba(120,130,145,.18);
+    }
+
+    .gramx-setting-row label {
+      display: block;
+      margin-bottom: 8px;
+      font-weight: 600;
+    }
+
+    .gramx-search {
+      width: 100%;
+      padding: 10px 13px;
+      border-radius: 12px;
+      border: 1px solid rgba(120,130,145,.25);
+      background: var(--panel, white);
+      color: var(--text, #222);
+      margin: 8px 0;
+      outline: none;
+    }
+
+    .gramx-empty {
+      padding: 22px;
+      text-align: center;
+      opacity: .6;
+    }
+
+    .gramx-chat-preview {
+      display: block;
+      opacity: .65;
+      font-size: 12px;
+      margin-top: 5px;
+    }
+
+    .gramx-call-entry {
+      padding: 12px;
+      border-bottom: 1px solid rgba(120,130,145,.16);
+    }
+
+    .gramx-wallpaper-purple {
+      --chat-wallpaper: linear-gradient(135deg,#21133d,#44306b);
+    }
+
+    .gramx-wallpaper-blue {
+      --chat-wallpaper: linear-gradient(135deg,#102b49,#28618b);
+    }
+
+    .gramx-wallpaper-night {
+      --chat-wallpaper: linear-gradient(135deg,#101820,#263746);
+    }
+
+    .gramx-wallpaper-lavender {
+      --chat-wallpaper: linear-gradient(135deg,#d9d2f3,#f0eafa);
+    }
+
+    .messages {
+      background-image: var(--chat-wallpaper, none);
+      background-size: cover;
+      background-attachment: fixed;
+    }
+
+    .chatitem.active {
+      background: rgba(51,144,236,.13);
+    }
+
+    .bubble img {
+      display: block;
+      cursor: pointer;
+    }
+
+    .gramx-photo-preview {
+      max-width: 100%;
+      max-height: 320px;
+      border-radius: 14px;
+      display: block;
+    }
+  `;
+
+  document.head.append(style);
+}
+
+// =========================
+// PROFILE
+// =========================
 
 async function loadProfile() {
   const { data, error } = await supabase
@@ -249,6 +410,10 @@ async function loadProfile() {
   }
 }
 
+// =========================
+// CHATS
+// =========================
+
 async function getFriendId(conversationId) {
   const { data, error } = await supabase
     .from("conversation_members")
@@ -258,7 +423,25 @@ async function getFriendId(conversationId) {
     .limit(1);
 
   if (error) throw error;
+
   return data?.[0]?.user_id || null;
+}
+
+async function getLastMessage(conversationId) {
+  const { data } = await supabase
+    .from("messages")
+    .select("body,message_type,created_at")
+    .eq("conversation_id", conversationId)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (!data) return "Открыть переписку";
+
+  if (data.message_type === "image") return "📷 Фотография";
+  if (data.message_type === "audio") return "🎙 Голосовое сообщение";
+
+  return data.body || "Сообщение";
 }
 
 async function refreshChats() {
@@ -267,10 +450,14 @@ async function refreshChats() {
     .select("conversation_id")
     .eq("user_id", user.id);
 
-  if (error) return notify(error.message);
+  if (error) {
+    notify(error.message);
+    return;
+  }
 
   const list = $("chatList");
   if (!list) return;
+
   list.innerHTML = "";
 
   for (const row of members || []) {
@@ -284,11 +471,11 @@ async function refreshChats() {
       if (friendId) {
         const { data: friend } = await supabase
           .from("profiles")
-          .select("username")
+          .select("username,display_name")
           .eq("id", friendId)
           .maybeSingle();
 
-        title = friend?.username || "Пользователь";
+        title = friend?.display_name || friend?.username || "Пользователь";
       } else {
         title = "Избранное";
       }
@@ -296,15 +483,17 @@ async function refreshChats() {
       console.warn(error);
     }
 
+    const preview = await getLastMessage(id);
+
     const b = document.createElement("button");
     b.className = "chatitem";
+    b.dataset.conversation = id;
+
     b.innerHTML = `
-      <div class="chat-avatar">${escapeText(title.slice(0, 2).toUpperCase())}</div>
-      <div>
-        <strong>${escapeText(title)}</strong>
-        <span>Открыть переписку</span>
-      </div>
+      <strong>${escapeText(title)}</strong>
+      <span class="gramx-chat-preview">${escapeText(preview)}</span>
     `;
+
     b.onclick = () => openConversation(id, title, friendId, b);
     list.append(b);
   }
@@ -316,26 +505,33 @@ async function refreshChats() {
 
 async function openConversation(id, title, friendId, button) {
   activeConversation = id;
-  activeFriend = friendId || await getFriendId(id).catch(() => null);
+  activeFriend = friendId || null;
 
-  document.querySelectorAll(".chatitem")
-    .forEach(x => x.classList.remove("active"));
+  if (!activeFriend) {
+    activeFriend = await getFriendId(id).catch(() => null);
+  }
+
+  document.querySelectorAll(".chatitem").forEach(x => {
+    x.classList.remove("active");
+  });
 
   button?.classList.add("active");
 
   setText("chatTitle", title);
-  setText("chatSubtitle", activeFriend
-    ? "В сети через gramX"
-    : "Не удалось определить собеседника");
+  setText(
+    "chatSubtitle",
+    activeFriend ? "gramX · личный чат" : "Избранное"
+  );
 
-  $("message").disabled = false;
-  $("send").disabled = false;
-  $("photoButton").disabled = false;
-  $("voiceButton").disabled = false;
-  $("audioCallButton").disabled = !activeFriend;
-  $("videoCallButton").disabled = !activeFriend;
+  setDisabled("message", false);
+  setDisabled("send", false);
+  setDisabled("photoButton", false);
+  setDisabled("voiceButton", false);
+  setDisabled("audioCallButton", !activeFriend);
+  setDisabled("videoCallButton", !activeFriend);
 
-  $("messenger").classList.add("chat-open");
+  const layout = document.querySelector(".layout");
+  layout?.classList.add("chat-open");
 
   if (realtimeChannel) {
     await supabase.removeChannel(realtimeChannel);
@@ -354,15 +550,23 @@ async function openConversation(id, title, friendId, button) {
     }, async payload => {
       if (activeConversation === id) {
         await renderMessage(payload.new);
-        allMessages.push(payload.new);
       }
+
+      refreshChats();
     })
     .subscribe();
 }
 
+// =========================
+// MESSAGES
+// =========================
+
 async function loadMessages() {
-  $("messages").innerHTML = "";
-  allMessages = [];
+  const container = $("messages");
+  if (!container) return;
+
+  container.innerHTML = "";
+  loadedMessages = [];
 
   const { data, error } = await supabase
     .from("messages")
@@ -371,24 +575,1499 @@ async function loadMessages() {
     .order("created_at")
     .limit(100);
 
-  if (error) return notify(error.message);
-
-  allMessages = data || [];
-
-  if (!allMessages.length) {
-    $("messages").innerHTML =
-      '<div class="welcome-chat"><div class="welcome-icon">✉</div><h3>Начни общение</h3><p>Напиши первое сообщение.</p></div>';
+  if (error) {
+    notify(error.message);
     return;
   }
 
-  for (const message of allMessages) await renderMessage(message);
+  loadedMessages = data || [];
+
+  for (const message of loadedMessages) {
+    await renderMessage(message);
+  }
 }
 
-function makeWave() {
-  return Array.from({ length:  thirtyBars }, (_, i) => {
-    const h = 5 + ((i * 17 + 13) % 20);
-    return `<i style="--h:${h}px"></i>`;
-  }).join("");
+async function renderMessage(m) {
+  if (!$("messages")) return;
+
+  if (document.querySelector(`[data-message="${CSS.escape(String(m.id))}"]`)) {
+    return;
+  }
+
+  const d = document.createElement("div");
+  const mine = m.sender_id === user.id;
+
+  d.className = "bubble " + (mine ? "mine outgoing" : "incoming");
+  d.dataset.message = m.id;
+
+  const type = m.message_type || "text";
+
+  if ((type === "image" || type === "audio") && m.media_path) {
+    const { data, error } = await supabase.storage
+      .from(BUCKET)
+      .createSignedUrl(m.media_path, 3600);
+
+    if (error || !data?.signedUrl) {
+      const unavailable = document.createElement("span");
+      unavailable.textContent = "Файл недоступен";
+      d.append(unavailable);
+    } else if (type === "image") {
+      const img = document.createElement("img");
+      img.src = data.signedUrl;
+      img.alt = "Фотография";
+      img.className = "gramx-photo-preview";
+      img.loading = "lazy";
+
+      img.onclick = () => {
+        const viewer = document.createElement("div");
+        viewer.className = "gramx-panel";
+        viewer.innerHTML = `
+          <div style="max-width:95%;max-height:90vh">
+            <button class="gramx-panel-close" style="float:right">✕</button>
+            <img src="${escapeText(data.signedUrl)}"
+              style="max-width:100%;max-height:80vh;border-radius:16px">
+          </div>
+        `;
+
+        viewer.onclick = () => viewer.remove();
+        document.body.append(viewer);
+      };
+
+      d.append(img);
+    } else {
+      createVoicePlayer(d, data.signedUrl);
+    }
+  } else {
+    const text = document.createElement("div");
+    text.textContent = m.body || "";
+    d.append(text);
+  }
+
+  const time = document.createElement("small");
+  time.className = "bubble-time";
+  time.textContent = formatTime(m.created_at);
+
+  d.append(time);
+  $("messages").append(d);
+  $("messages").scrollTop = $("messages").scrollHeight;
 }
+
+// Красивый плеер голосовых сообщений
+function createVoicePlayer(container, url) {
+  const wrapper = document.createElement("div");
+  wrapper.className = "voice-message";
+
+  const audio = document.createElement("audio");
+  audio.src = url;
+  audio.preload = "metadata";
+  audio.className = "voice-hidden-audio";
+
+  const play = document.createElement("button");
+  play.className = "voice-play";
+  play.type = "button";
+  play.textContent = "▶";
+
+  const content = document.createElement("div");
+  content.className = "voice-content";
+
+  const wave = document.createElement("div");
+  wave.className = "voice-wave";
+
+  // Декоративная форма волны.
+  // Это визуализация, а не анализ настоящей аудиодорожки.
+  for (let i = 0; i <  thirtyBars(); i++) {
+    const bar = document.createElement("span");
+    const height = 7 + Math.round(
+      (Math.sin(i * 1.7) + 1) * 9 + Math.random() * 8
+    );
+
+    bar.style.setProperty("--h", `${height}px`);
+    wave.append(bar);
+  }
+
+  const duration = document.createElement("small");
+  duration.className = "voice-duration";
+  duration.textContent = "Голосовое сообщение";
+
+  play.onclick = async () => {
+    if (audio.paused) {
+      document.querySelectorAll(".voice-hidden-audio").forEach(other => {
+        if (other !== audio) {
+          other.pause();
+          const otherButton = other.parentElement?.querySelector(".voice-play");
+          if (otherButton) otherButton.textContent = "▶";
+        }
+      });
+
+      try {
+        await audio.play();
+        play.textContent = "Ⅱ";
+      } catch {
+        notify("Не удалось воспроизвести аудио.");
+      }
+    } else {
+      audio.pause();
+      play.textContent = "▶";
+    }
+  };
+
+  audio.onloadedmetadata = () => {
+    duration.textContent = formatDuration(audio.duration);
+  };
+
+  audio.ontimeupdate = () => {
+    const bars = [...wave.children];
+    const progress = audio.duration ? audio.currentTime / audio.duration : 0;
+    const playedCount = Math.floor(progress * bars.length);
+
+    bars.forEach((bar, index) => {
+      bar.classList.toggle("played", index < playedCount);
+    });
+
+    duration.textContent =
+      `${formatDuration(audio.currentTime)} / ${formatDuration(audio.duration)}`;
+  };
+
+  audio.onended = () => {
+    play.textContent = "▶";
+    duration.textContent = formatDuration(audio.duration);
+    [...wave.children].forEach(bar => bar.classList.remove("played"));
+  };
+
+  wave.onclick = event => {
+    if (!Number.isFinite(audio.duration)) return;
+
+    const rect = wave.getBoundingClientRect();
+    const progress = Math.max(
+      0,
+      Math.min(1, (event.clientX - rect.left) / rect.width)
+    );
+
+    audio.currentTime = progress * audio.duration;
+  };
+
+  content.append(wave, duration);
+  wrapper.append(play, content, audio);
+  container.append(wrapper);
+}
+
+function thirtyBars() {
+  return  thirtyBars.count || (thirtyBars.count =  thirtyBarsValue());
+}
+
+function thirtyBarsValue() {
+  return  thirtyBars.length ||  thirtyBarsDefault();
+}
+
+function thirtyBarsDefault() {
+  return 28;
+}
+
+// =========================
+// NEW CHAT
+// =========================
+
+async function startChat() {
+  const username = $("friend")?.value.trim().toLowerCase();
+  if (!username) return;
+
+  if (username === profile.username) {
+    return notify("Нельзя начать чат с самим собой.");
+  }
+
+  const { data: friend, error } = await supabase
+    .from("profiles")
+    .select("id,username,display_name")
+    .eq("username", username)
+    .maybeSingle();
+
+  if (error || !friend) {
+    return notify("Пользователь не найден.");
+  }
+
+  const { data: mine, error: mineError } = await supabase
+    .from("conversation_members")
+    .select("conversation_id")
+    .eq("user_id", user.id);
+
+  if (mineError) return notify(mineError.message);
+
+  for (const row of mine || []) {
+    const { data: match } = await supabase
+      .from("conversation_members")
+      .select("user_id")
+      .eq("conversation_id", row.conversation_id)
+      .eq("user_id", friend.id)
+      .maybeSingle();
+
+    if (match) {
+      await refreshChats();
+      $("friend").value = "";
+
+      return openConversation(
+        row.conversation_id,
+        friend.display_name || friend.username,
+        friend.id
+      );
+    }
+  }
+
+  const { data: conv, error: convError } = await supabase
+    .from("conversations")
+    .insert({ created_by: user.id })
+    .select()
+    .single();
+
+  if (convError) return notify(convError.message);
+
+  const { error: memberError } = await supabase
+    .from("conversation_members")
+    .insert([
+      { conversation_id: conv.id, user_id: user.id },
+      { conversation_id: conv.id, user_id: friend.id }
+    ]);
+
+  if (memberError) return notify(memberError.message);
+
+  await refreshChats();
+  $("friend").value = "";
+
+  await openConversation(
+    conv.id,
+    friend.display_name || friend.username,
+    friend.id
+  );
+}
+
+// =========================
+// SEND TEXT
+// =========================
+
+async function sendMessage(event) {
+  event?.preventDefault();
+
+  const body = $("message")?.value.trim();
+  if (!body || !activeConversation) return;
+
+  setDisabled("send", true);
+
+  const { error } = await supabase.from("messages").insert({
+    conversation_id: activeConversation,
+    sender_id: user.id,
+    body,
+    message_type: "text"
+  });
+
+  setDisabled("send", false);
+
+  if (error) return notify(error.message);
+
+  $("message").value = "";
+}
+
+// =========================
+// PHOTOS AND AUDIO UPLOAD
+// =========================
+
+async function uploadMedia(file, type) {
+  if (!activeConversation || !file || sendingMedia) return;
+
+  if (type === "image" && !file.type.startsWith("image/")) {
+    return notify("Выбери изображение.");
+  }
+
+  if (type === "audio" && !file.type.startsWith("audio/")) {
+    return notify("Неподдерживаемый аудиоформат.");
+  }
+
+  if (file.size > 10 * 1024 * 1024) {
+    return notify("Максимальный размер файла — 10 МБ.");
+  }
+
+  sendingMedia = true;
+  const conversationId = activeConversation;
+  const path = `${conversationId}/${user.id}/${crypto.randomUUID()}`;
+
+  notify("Загружаю файл...");
+
+  try {
+    const { error: uploadError } = await supabase.storage
+      .from(BUCKET)
+      .upload(path, file, {
+        contentType: file.type,
+        upsert: false
+      });
+
+    if (uploadError) throw uploadError;
+
+    const { error } = await supabase.from("messages").insert({
+      conversation_id: conversationId,
+      sender_id: user.id,
+      body: "",
+      message_type: type,
+      media_path: path
+    });
+
+    if (error) {
+      await supabase.storage.from(BUCKET).remove([path]);
+      throw error;
+    }
+
+    notify(type === "image"
+      ? "Фотография отправлена!"
+      : "Голосовое отправлено!");
+
+  } catch (error) {
+    notify("Ошибка отправки: " + error.message);
+  } finally {
+    sendingMedia = false;
+  }
+}
+
+function choosePhoto() {
+  $("photoInput")?.click();
+}
+
+// =========================
+// VOICE RECORDING
+// =========================
+
+function resetRecordingButton() {
+  const button = $("voiceButton");
+  if (!button) return;
+
+  button.textContent = "🎙 Голос";
+  button.classList.remove("recording");
+  button.disabled = false;
+}
+
+async function startRecording() {
+  if (!activeConversation) {
+    return notify("Сначала открой чат.");
+  }
+
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+    return notify("Запись не поддерживается этим браузером.");
+  }
+
+  try {
+    recordingStream = await navigator.mediaDevices.getUserMedia({
+      audio: true
+    });
+
+    audioChunks = [];
+
+    let options = {};
+
+    if (MediaRecorder.isTypeSupported("audio/mp4")) {
+      options.mimeType = "audio/mp4";
+    } else if (MediaRecorder.isTypeSupported("audio/webm")) {
+      options.mimeType = "audio/webm";
+    }
+
+    const currentRecorder = new MediaRecorder(recordingStream, options);
+    recorder = currentRecorder;
+
+    currentRecorder.ondataavailable = event => {
+      if (event.data?.size) audioChunks.push(event.data);
+    };
+
+    currentRecorder.onerror = event => {
+      notify("Ошибка записи: " + (event.error?.message || "неизвестная ошибка"));
+    };
+
+    currentRecorder.onstop = async () => {
+      const mimeType =
+        currentRecorder.mimeType ||
+        audioChunks[0]?.type ||
+        "audio/mp4";
+
+      const blob = new Blob(audioChunks, { type: mimeType });
+
+      recordingStream?.getTracks().forEach(track => track.stop());
+      recordingStream = null;
+      recorder = null;
+
+      const chunks = [...audioChunks];
+      audioChunks = [];
+
+      resetRecordingButton();
+
+      if (!blob.size) {
+        return notify("Аудиоданные не получены.");
+      }
+
+      const extension = mimeType.includes("webm") ? "webm" : "m4a";
+
+      const file = new File(
+        [blob],
+        `voice-${Date.now()}.${extension}`,
+        { type: mimeType }
+      );
+
+      await uploadMedia(file, "audio");
+    };
+
+    currentRecorder.start(1000);
+
+    const button = $("voiceButton");
+    if (button) {
+      button.textContent = "■ Стоп";
+      button.classList.add("recording");
+    }
+
+    notify("Идёт запись. Нажми ещё раз, чтобы отправить.");
+
+  } catch (error) {
+    recordingStream?.getTracks().forEach(track => track.stop());
+    recordingStream = null;
+    recorder = null;
+
+    resetRecordingButton();
+    notify("Ошибка микрофона: " + error.message);
+  }
+}
+
+function stopRecording() {
+  if (recorder?.state === "recording") {
+    setDisabled("voiceButton", true);
+    setText("voiceButton", "Обработка...");
+    recorder.stop();
+  }
+}
+
+// =========================
+// CALL UI COMPATIBILITY
+// =========================
+
+// В текущем HTML некоторых элементов с такими ID может не быть.
+// Создаём недостающие подписи, чтобы звонки не ломались.
+
+function ensureCallLabels() {
+  const incomingCard = document.querySelector(".call-card");
+
+  if (incomingCard && !$("incomingName")) {
+    const name = document.createElement("div");
+    name.id = "incomingName";
+    name.textContent = "Пользователь";
+    incomingCard.append(name);
+  }
+
+  if (incomingCard && !$("incomingType")) {
+    const type = document.createElement("div");
+    type.id = "incomingType";
+    type.textContent = "Входящий звонок";
+    incomingCard.append(type);
+  }
+
+  const active = document.querySelector(".active-call");
+
+  if (active && !$("callName")) {
+    const name = document.createElement("div");
+    name.id = "callName";
+    active.prepend(name);
+  }
+
+  if (active && !$("callTypeLabel")) {
+    const type = document.createElement("div");
+    type.id = "callTypeLabel";
+    active.prepend(type);
+  }
+
+  if (active && !$("videoPlaceholder")) {
+    const placeholder = document.createElement("div");
+    placeholder.id = "videoPlaceholder";
+    placeholder.className = "video-placeholder";
+    placeholder.textContent = "Ожидание видео...";
+    active.append(placeholder);
+  }
+}
+
+function showIncoming(call) {
+  incomingCall = call;
+
+  setText("incomingName", call.callerName || "Пользователь");
+  setText(
+    "incomingType",
+    call.mode === "video"
+      ? "Входящий видеозвонок"
+      : "Входящий аудиозвонок"
+  );
+
+  $("incomingOverlay")?.classList.remove("hidden");
+}
+
+function hideIncoming() {
+  $("incomingOverlay")?.classList.add("hidden");
+}
+
+function showCallScreen(name, mode) {
+  setText("callName", name || "Пользователь");
+  setText(
+    "callTypeLabel",
+    mode === "video" ? "Видеозвонок" : "Аудиозвонок"
+  );
+  setText("callTitle", name || "Звонок");
+  setText("callStatus", "Соединение...");
+
+  $("callOverlay")?.classList.remove("hidden");
+}
+
+function setCallStatus(message) {
+  setText("callStatus", message);
+}
+
+// =========================
+// CALL SIGNALING
+// =========================
+
+async function sendSignal(type, payload = null) {
+  if (!currentCall?.recipientId) {
+    throw new Error("Не найден собеседник для звонка.");
+  }
+
+  const { error } = await supabase.from("call_signals").insert({
+    call_id: currentCall.id,
+    conversation_id: currentCall.conversationId,
+    sender_id: user.id,
+    recipient_id: currentCall.recipientId,
+    signal_type: type,
+    payload
+  });
+
+  if (error) throw error;
+}
+
+async function flushOutgoingCandidates() {
+  signalingReady = true;
+
+  const candidates = [...outgoingCandidates];
+  outgoingCandidates = [];
+
+  for (const candidate of candidates) {
+    await sendSignal("ice", candidate);
+  }
+}
+
+async function getMedia(mode) {
+  return navigator.mediaDevices.getUserMedia({
+    audio: true,
+    video: mode === "video" ? { facingMode } : false
+  });
+}
+
+function createPeer() {
+  peer = new RTCPeerConnection({
+    iceServers: ICE_SERVERS,
+    iceCandidatePoolSize: 0,
+    iceTransportPolicy: "all"
+  });
+
+  remoteStream = new MediaStream();
+
+  if ($("remoteVideo")) $("remoteVideo").srcObject = remoteStream;
+  if ($("remoteAudio")) $("remoteAudio").srcObject = remoteStream;
+
+  peer.onicegatheringstatechange = () => {
+    console.log("[gramX] ICE gathering:", peer?.iceGatheringState);
+  };
+
+  peer.oniceconnectionstatechange = () => {
+    if (!peer) return;
+
+    const state = peer.iceConnectionState;
+    console.log("[gramX] ICE connection:", state);
+
+    if (state === "checking") {
+      setCallStatus("Проверяем сетевое соединение...");
+    } else if (state === "connected" || state === "completed") {
+      setCallStatus("На связи");
+    } else if (state === "disconnected") {
+      setCallStatus("Сеть нестабильна, восстанавливаем связь...");
+    } else if (state === "failed") {
+      setCallStatus("Не удалось соединиться. Возможно, нужен TURN-сервер.");
+    }
+  };
+
+  peer.onicecandidateerror = event => {
+    console.error("[gramX] ICE candidate error:", {
+      url: event.url,
+      code: event.errorCode,
+      text: event.errorText
+    });
+  };
+
+  peer.onicecandidate = event => {
+    if (!event.candidate) return;
+
+    const candidate = event.candidate.toJSON();
+
+    if (signalingReady) {
+      sendSignal("ice", candidate).catch(error => {
+        notify("Ошибка отправки ICE: " + error.message);
+      });
+    } else {
+      outgoingCandidates.push(candidate);
+    }
+  };
+
+  peer.ontrack = event => {
+    const tracks = event.streams[0]?.getTracks() || [event.track];
+
+    tracks.forEach(track => {
+      if (!remoteStream.getTracks().some(t => t.id === track.id)) {
+        remoteStream.addTrack(track);
+      }
+    });
+
+    $("remoteVideo")?.play().catch(() => {});
+    $("remoteAudio")?.play().catch(() => {});
+
+    $("videoPlaceholder")?.classList.add("hidden");
+    setCallStatus("На связи");
+  };
+
+  peer.onconnectionstatechange = () => {
+    if (!peer) return;
+
+    if (peer.connectionState === "connected") {
+      setCallStatus("На связи");
+    } else if (peer.connectionState === "disconnected") {
+      setCallStatus("Связь прервана...");
+    } else if (peer.connectionState === "failed") {
+      setCallStatus("Не удалось установить связь. Проверьте сеть и TURN.");
+    }
+  };
+
+  localStream.getTracks().forEach(track => {
+    peer.addTrack(track, localStream);
+  });
+
+  if ($("localVideo")) {
+    $("localVideo").srcObject = callMode === "video" ? localStream : null;
+  }
+
+  $("videoPlaceholder")?.classList.toggle("hidden", callMode === "video");
+}
+
+async function addPendingCandidates() {
+  if (!peer?.remoteDescription) return;
+
+  const candidates = [...pendingCandidates];
+  pendingCandidates = [];
+
+  for (const candidate of candidates) {
+    try {
+      await peer.addIceCandidate(new RTCIceCandidate(candidate));
+    } catch (error) {
+      console.warn("[gramX] Candidate rejected:", error);
+    }
+  }
+}
+
+async function handleSignal(signal) {
+  if (!signal || signal.sender_id === user.id) return;
+
+  if (signal.signal_type === "offer") {
+    if (currentCall || incomingCall) return;
+
+    const { data: sender } = await supabase
+      .from("profiles")
+      .select("username")
+      .eq("id", signal.sender_id)
+      .maybeSingle();
+
+    showIncoming({
+      id: signal.call_id,
+      conversationId: signal.conversation_id,
+      callerId: signal.sender_id,
+      callerName: sender?.username || "Пользователь",
+      mode: signal.payload?.mode || "audio",
+      offer: signal.payload?.sdp
+    });
+
+    return;
+  }
+
+  if (signal.signal_type === "ice") {
+    if (currentCall && signal.call_id === currentCall.id) {
+      if (peer?.remoteDescription) {
+        try {
+          await peer.addIceCandidate(new RTCIceCandidate(signal.payload));
+        } catch (error) {
+          console.warn("[gramX] ICE add error:", error);
+        }
+      } else {
+        pendingCandidates.push(signal.payload);
+      }
+    }
+
+    return;
+  }
+
+  if (!currentCall || signal.call_id !== currentCall.id) return;
+
+  if (signal.signal_type === "answer" && isCaller) {
+    await peer.setRemoteDescription(
+      new RTCSessionDescription(signal.payload.sdp)
+    );
+
+    await addPendingCandidates();
+    setCallStatus("Проверяем сетевое соединение...");
+  }
+
+  if (signal.signal_type === "hangup" || signal.signal_type === "reject") {
+    notify(
+      signal.signal_type === "reject"
+        ? "Звонок отклонён."
+        : "Собеседник завершил звонок."
+    );
+
+    await cleanupCall(false);
+  }
+}
+
+async function startSignalListener() {
+  if (signalChannel) {
+    await supabase.removeChannel(signalChannel);
+    signalChannel = null;
+  }
+
+  signalChannel = supabase
+    .channel("calls-for-" + user.id)
+    .on("postgres_changes", {
+      event: "INSERT",
+      schema: "public",
+      table: "call_signals",
+      filter: `recipient_id=eq.${user.id}`
+    }, event => {
+      handleSignal(event.new).catch(error => {
+        notify("Ошибка звонка: " + error.message);
+        console.error("[gramX] Signal error:", error);
+      });
+    })
+    .subscribe(status => {
+      console.log("[gramX] Signaling status:", status);
+    });
+}
+
+// =========================
+// START / ACCEPT / DECLINE
+// =========================
+
+async function startCall(mode) {
+  if (!activeConversation || !activeFriend) {
+    return notify("Сначала открой переписку с пользователем.");
+  }
+
+  if (currentCall || incomingCall) {
+    return notify("Уже есть активный звонок.");
+  }
+
+  if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) {
+    return notify("Звонки не поддерживаются в этом браузере.");
+  }
+
+  callMode = mode;
+  isCaller = true;
+
+  pendingCandidates = [];
+  outgoingCandidates = [];
+  signalingReady = false;
+
+  currentCall = {
+    id: crypto.randomUUID(),
+    conversationId: activeConversation,
+    recipientId: activeFriend,
+    name: $("chatTitle")?.textContent || "Пользователь"
+  };
+
+  try {
+    showCallScreen(currentCall.name, mode);
+    setCallStatus("Запрашиваем доступ к микрофону...");
+
+    localStream = await getMedia(mode);
+    createPeer();
+
+    const offer = await peer.createOffer();
+    await peer.setLocalDescription(offer);
+
+    await sendSignal("offer", {
+      sdp: peer.localDescription,
+      mode,
+      callerName: profile.username
+    });
+
+    await flushOutgoingCandidates();
+
+    setCallStatus("Вызов отправлен. Ожидаем ответа...");
+
+    addCallHistory(currentCall.name, mode, "Исходящий");
+
+  } catch (error) {
+    notify("Не удалось начать звонок: " + error.message);
+    console.error("[gramX] Start call error:", error);
+    await cleanupCall(false);
+  }
+}
+
+async function acceptCall() {
+  if (!incomingCall || currentCall) return;
+
+  const call = incomingCall;
+  hideIncoming();
+
+  currentCall = {
+    id: call.id,
+    conversationId: call.conversationId,
+    recipientId: call.callerId,
+    name: call.callerName
+  };
+
+  callMode = call.mode;
+  isCaller = false;
+
+  pendingCandidates = [];
+  outgoingCandidates = [];
+  signalingReady = false;
+
+  try {
+    showCallScreen(call.callerName, call.mode);
+    setCallStatus("Подключаем микрофон и камеру...");
+
+    localStream = await getMedia(call.mode);
+    createPeer();
+
+    await peer.setRemoteDescription(
+      new RTCSessionDescription(call.offer)
+    );
+
+    await addPendingCandidates();
+
+    const answer = await peer.createAnswer();
+    await peer.setLocalDescription(answer);
+
+    await sendSignal("answer", {
+      sdp: peer.localDescription
+    });
+
+    await flushOutgoingCandidates();
+
+    setCallStatus("Проверяем сетевое соединение...");
+    incomingCall = null;
+
+    addCallHistory(call.callerName, call.mode, "Входящий");
+
+  } catch (error) {
+    notify("Не удалось принять звонок: " + error.message);
+    console.error("[gramX] Accept call error:", error);
+    await cleanupCall(false);
+  }
+}
+
+async function declineCall() {
+  if (!incomingCall) return;
+
+  const call = incomingCall;
+  incomingCall = null;
+
+  hideIncoming();
+
+  const { error } = await supabase.from("call_signals").insert({
+    call_id: call.id,
+    conversation_id: call.conversationId,
+    sender_id: user.id,
+    recipient_id: call.callerId,
+    signal_type: "reject",
+    payload: null
+  });
+
+  if (error) notify(error.message);
+}
+
+// =========================
+// CALL CLEANUP / CONTROLS
+// =========================
+
+async function cleanupCall(sendHangup = true) {
+  const oldCall = currentCall;
+
+  if (sendHangup && oldCall) {
+    const { error } = await supabase.from("call_signals").insert({
+      call_id: oldCall.id,
+      conversation_id: oldCall.conversationId,
+      sender_id: user.id,
+      recipient_id: oldCall.recipientId,
+      signal_type: "hangup",
+      payload: null
+    });
+
+    if (error) console.warn("Hangup:", error.message);
+  }
+
+  currentCall = null;
+  incomingCall = null;
+
+  pendingCandidates = [];
+  outgoingCandidates = [];
+  signalingReady = false;
+
+  if (peer) {
+    peer.ontrack = null;
+    peer.onicecandidate = null;
+    peer.close();
+    peer = null;
+  }
+
+  localStream?.getTracks().forEach(track => track.stop());
+  remoteStream?.getTracks().forEach(track => track.stop());
+
+  localStream = null;
+  remoteStream = null;
+
+  if ($("localVideo")) $("localVideo").srcObject = null;
+  if ($("remoteVideo")) $("remoteVideo").srcObject = null;
+  if ($("remoteAudio")) $("remoteAudio").srcObject = null;
+
+  $("callOverlay")?.classList.add("hidden");
+  $("incomingOverlay")?.classList.add("hidden");
+  $("videoPlaceholder")?.classList.remove("hidden");
+
+  muted = false;
+  cameraOff = false;
+
+  setText("muteButton", "🎙 Микрофон");
+  setText("cameraButton", "📷 Камера");
+}
+
+function toggleMute() {
+  if (!localStream) return;
+
+  muted = !muted;
+
+  localStream.getAudioTracks().forEach(track => {
+    track.enabled = !muted;
+  });
+
+  setText(
+    "muteButton",
+    muted ? "🔇 Включить звук" : "🎙 Микрофон"
+  );
+}
+
+function toggleCamera() {
+  if (!localStream) return;
+
+  const tracks = localStream.getVideoTracks();
+
+  if (!tracks.length) {
+    return notify("Это аудиозвонок.");
+  }
+
+  cameraOff = !cameraOff;
+
+  tracks.forEach(track => {
+    track.enabled = !cameraOff;
+  });
+
+  setText(
+    "cameraButton",
+    cameraOff ? "📷 Включить камеру" : "📷 Камера"
+  );
+}
+
+async function switchCamera() {
+  if (!localStream || callMode !== "video") {
+    return notify("Переключение доступно в видеозвонке.");
+  }
+
+  const oldTrack = localStream.getVideoTracks()[0];
+  facingMode = facingMode === "user" ? "environment" : "user";
+
+  try {
+    const newStream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode }
+    });
+
+    const newTrack = newStream.getVideoTracks()[0];
+    const sender = peer?.getSenders().find(s => s.track?.kind === "video");
+
+    if (sender) await sender.replaceTrack(newTrack);
+
+    if (oldTrack) {
+      localStream.removeTrack(oldTrack);
+      oldTrack.stop();
+    }
+
+    localStream.addTrack(newTrack);
+
+    if ($("localVideo")) {
+      $("localVideo").srcObject = localStream;
+      $("localVideo").play().catch(() => {});
+    }
+
+  } catch (error) {
+    facingMode = facingMode === "user" ? "environment" : "user";
+    notify("Не удалось переключить камеру: " + error.message);
+  }
+}
+
+// =========================
+// CALL HISTORY
+// =========================
+
+function addCallHistory(name, mode, direction) {
+  callHistory.unshift({
+    name,
+    mode,
+    direction,
+    date: new Date().toISOString()
+  });
+
+  callHistory = callHistory.slice(0, 50);
+
+  try {
+    localStorage.setItem("gramx_calls", JSON.stringify(callHistory));
+  } catch (error) {
+    console.warn("Call history storage:", error);
+  }
+}
+
+// =========================
+// SEARCH MESSAGES
+// =========================
+
+function openSearchPanel() {
+  if (!activeConversation) {
+    return notify("Сначала открой чат.");
+  }
+
+  openPanel(`
+    <h2>Поиск по чату</h2>
+    <input id="gramxSearchInput"
+      class="gramx-search"
+      placeholder="Введите текст сообщения...">
+    <div id="gramxSearchResults" class="gramx-empty">
+      Поиск по последним 100 сообщениям
+    </div>
+  `);
+
+  const input = $("gramxSearchInput");
+  const results = $("gramxSearchResults");
+
+  input?.addEventListener("input", () => {
+    const query = input.value.trim().toLowerCase();
+
+    if (!query) {
+      results.innerHTML = "Введите запрос";
+      return;
+    }
+
+    const found = loadedMessages.filter(message =>
+      (message.body || "").toLowerCase().includes(query)
+    );
+
+    if (!found.length) {
+      results.innerHTML = "Ничего не найдено";
+      return;
+    }
+
+    results.innerHTML = found.map(message => `
+      <div class="gramx-call-entry">
+        <strong>${escapeText(message.body || "Вложение")}</strong>
+        <div>${escapeText(formatTime(message.created_at))}</div>
+      </div>
+    `).join("");
+  });
+
+  input?.focus();
+}
+
+// =========================
+// PANELS / NAVIGATION
+// =========================
+
+function closePanel() {
+  $("gramxPanel")?.remove();
+}
+
+function openPanel(content) {
+  closePanel();
+
+  const panel = document.createElement("div");
+  panel.className = "gramx-panel";
+  panel.id = "gramxPanel";
+
+  panel.innerHTML = `
+    <div class="gramx-panel-card">
+      <button class="gramx-panel-close" id="gramxPanelClose">✕</button>
+      ${content}
+    </div>
+  `;
+
+  panel.addEventListener("click", event => {
+    if (event.target === panel) closePanel();
+  });
+
+  document.body.append(panel);
+
+  $("gramxPanelClose").onclick = closePanel;
+}
+
+function showCallsTab() {
+  const html = callHistory.length
+    ? callHistory.map(call => `
+        <div class="gramx-call-entry">
+          <strong>${escapeText(call.name)}</strong>
+          <div>
+            ${call.mode === "video" ? "📹 Видеозвонок" : "📞 Аудиозвонок"}
+            · ${escapeText(call.direction)}
+          </div>
+          <small>${escapeText(new Date(call.date).toLocaleString())}</small>
+        </div>
+      `).join("")
+    : '<div class="gramx-empty">История звонков пока пуста.</div>';
+
+  openPanel(`
+    <h2>Звонки</h2>
+    ${html}
+    <button class="secondary" id="clearCallHistory">Очистить историю</button>
+  `);
+
+  $("clearCallHistory")?.addEventListener("click", () => {
+    callHistory = [];
+    localStorage.removeItem("gramx_calls");
+    showCallsTab();
+  });
+}
+
+async function showContactsTab() {
+  const { data, error } = await supabase
+    .from("conversation_members")
+    .select("conversation_id")
+    .eq("user_id", user.id);
+
+  if (error) return notify(error.message);
+
+  const contacts = [];
+
+  for (const row of data || []) {
+    const friendId = await getFriendId(row.conversation_id).catch(() => null);
+    if (!friendId) continue;
+
+    const { data: friend } = await supabase
+      .from("profiles")
+      .select("username,display_name")
+      .eq("id", friendId)
+      .maybeSingle();
+
+    if (friend) {
+      contacts.push({
+        id: friendId,
+        name: friend.display_name || friend.username,
+        username: friend.username
+      });
+    }
+  }
+
+  const unique = [...new Map(contacts.map(x => [x.id, x])).values()];
+
+  openPanel(`
+    <h2>Контакты</h2>
+    ${
+      unique.length
+        ? unique.map(contact => `
+            <div class="gramx-call-entry">
+              <strong>${escapeText(contact.name)}</strong>
+              <div>@${escapeText(contact.username)}</div>
+            </div>
+          `).join("")
+        : '<div class="gramx-empty">Контактов пока нет.</div>'
+    }
+  `);
+}
+
+function applyWallpaper(name) {
+  const messages = $("messages");
+  if (!messages) return;
+
+  const classes = [
+    "gramx-wallpaper-purple",
+    "gramx-wallpaper-blue",
+    "gramx-wallpaper-night",
+    "gramx-wallpaper-lavender"
+  ];
+
+  messages.classList.remove(...classes);
+
+  const className = {
+    purple: "gramx-wallpaper-purple",
+    blue: "gramx-wallpaper-blue",
+    night: "gramx-wallpaper-night",
+    lavender: "gramx-wallpaper-lavender"
+  }[name];
+
+  if (className) messages.classList.add(className);
+
+  try {
+    localStorage.setItem("gramx_wallpaper", name);
+  } catch {}
+}
+
+function showSettingsTab() {
+  openPanel(`
+    <h2>Настройки</h2>
+
+    <div class="gramx-setting-row">
+      <label>Оформление чата</label>
+      <button data-wallpaper="purple">Purple Night</button>
+      <button data-wallpaper="blue">Deep Blue</button>
+      <button data-wallpaper="night">Midnight</button>
+      <button data-wallpaper="lavender">Lavender</button>
+      <button class="secondary" id="resetWallpaper">Сбросить</button>
+    </div>
+
+    <div class="gramx-setting-row">
+      <label>Аккаунт</label>
+      <div>@${escapeText(profile?.username || "")}</div>
+    </div>
+
+    <div class="gramx-setting-row">
+      <label>Поиск</label>
+      <button id="settingsSearch">Найти сообщение</button>
+    </div>
+
+    <div class="gramx-setting-row">
+      <label>Информация</label>
+      <div>gramX · версия 1.0</div>
+      <small>Настройки оформления сохраняются на этом устройстве.</small>
+    </div>
+  `);
+
+  document.querySelectorAll("[data-wallpaper]").forEach(button => {
+    button.addEventListener("click", () => {
+      applyWallpaper(button.dataset.wallpaper);
+      notify("Оформление изменено.");
+    });
+  });
+
+  $("resetWallpaper")?.addEventListener("click", () => {
+    applyWallpaper("");
+    notify("Оформление сброшено.");
+  });
+
+  $("settingsSearch")?.addEventListener("click", () => {
+    closePanel();
+    openSearchPanel();
+  });
+}
+
+function setupNavigation() {
+  document.querySelectorAll(".nav-item").forEach(button => {
+    button.addEventListener("click", () => {
+      const tab = button.dataset.tab;
+
+      document.querySelectorAll(".nav-item").forEach(item => {
+        item.classList.remove("active");
+      });
+
+      button.classList.add("active");
+
+      if (tab === "chats") {
+        closePanel();
+        return;
+      }
+
+      if (tab === "calls") showCallsTab();
+      if (tab === "contacts") showContactsTab();
+      if (tab === "settings") showSettingsTab();
+    });
+  });
+}
+
+// =========================
+// AUTH
+// =========================
+
+$("signup")?.addEventListener("click", async () => {
+  const email = $("email")?.value.trim();
+  const password = $("password")?.value;
+
+  if (!email || !password) {
+    return notify("Введи почту и пароль.");
+  }
+
+  const { error } = await supabase.auth.signUp({
+    email,
+    password
+  });
+
+  if (error) {
+    notify(error.message);
+  } else {
+    notify("Аккаунт создан. Теперь войди.");
+  }
+});
+
+$("login")?.addEventListener("click", async () => {
+  const { error } = await supabase.auth.signInWithPassword({
+    email: $("email")?.value.trim(),
+    password: $("password")?.value
+  });
+
+  if (error) notify(error.message);
+});
+
+$("logout")?.addEventListener("click", async () => {
+  await cleanupCall(false);
+
+  if (realtimeChannel) {
+    await supabase.removeChannel(realtimeChannel);
+    realtimeChannel = null;
+  }
+
+  if (signalChannel) {
+    await supabase.removeChannel(signalChannel);
+    signalChannel = null;
+  }
+
+  await supabase.auth.signOut();
+});
+
+// =========================
+// BUTTONS
+// =========================
+
+$("startChat")?.addEventListener("click", startChat);
+$("sendForm")?.addEventListener("submit", sendMessage);
+$("photoButton")?.addEventListener("click", choosePhoto);
+
+$("photoInput")?.addEventListener("change", async event => {
+  const file = event.target.files?.[0];
+
+  if (file) await uploadMedia(file, "image");
+
+  event.target.value = "";
+});
+
+$("voiceButton")?.addEventListener("click", () => {
+  if (recorder?.state === "recording") {
+    stopRecording();
+  } else if (!recorder) {
+    startRecording();
+  }
+});
+
+$("audioCallButton")?.addEventListener("click", () => startCall("audio"));
+$("videoCallButton")?.addEventListener("click", () => startCall("video"));
+
+$("acceptButton")?.addEventListener("click", acceptCall);
+$("declineButton")?.addEventListener("click", declineCall);
+$("hangupButton")?.addEventListener("click", () => cleanupCall(true));
+
+$("closeCallButton")?.addEventListener("click", () => {
+  notify("Чтобы завершить звонок, нажми «Завершить».");
+});
+
+$("muteButton")?.addEventListener("click", toggleMute);
+$("cameraButton")?.addEventListener("click", toggleCamera);
+$("switchCameraButton")?.addEventListener("click", switchCamera);
+
+// Дополнительный поиск по чату
+function addChatSearchButton() {
+  const header = document.querySelector(".conversation header") ||
+    document.querySelector(".conversation .chat-header");
+
+  if (!header || $("gramxSearchButton")) return;
+
+  const button = document.createElement("button");
+  button.id = "gramxSearchButton";
+  button.type = "button";
+  button.textContent = "⌕";
+  button.title = "Поиск по чату";
+  button.style.cssText = `
+    border:0;
+    border-radius:50%;
+    width:38px;
+    height:38px;
+    cursor:pointer;
+    font-size:22px;
+    background:rgba(120,130,145,.13);
+    color:inherit;
+    margin-left:8px;
+  `;
+
+  button.addEventListener("click", openSearchPanel);
+  header.append(button);
+}
+
+// =========================
+// BOOT
+// =========================
+
+async function boot() {
+  installExtraStyles();
+  ensureCallLabels();
+  setupNavigation();
+  addChatSearchButton();
+
+  const savedWallpaper = localStorage.getItem("gramx_wallpaper");
+  if (savedWallpaper) applyWallpaper(savedWallpaper);
+
+  const {
+    data: { session }
+  } = await supabase.auth.getSession();
+
+  if (session) {
+    user = session.user;
+
+    try {
+      await loadProfile();
+      showApp();
+      await refreshChats();
+      await startSignalListener();
+    } catch (error) {
+      notify(error.message);
+    }
+  }
+
+  supabase.auth.onAuthStateChange(async (_event, session) => {
+    if (!session) {
+      user = null;
+      profile = null;
+      activeFriend = null;
+      activeConversation = null;
+      loadedMessages = [];
+
+      if (signalChannel) {
+        await supabase.removeChannel(signalChannel);
+        signalChannel = null;
+      }
+
+      if (realtimeChannel) {
+        await supabase.removeChannel(realtimeChannel);
+        realtimeChannel = null;
+      }
+
+      showAuth();
+      return;
+    }
+
+    user = session.user;
+
+    try {
+      await loadProfile();
+      showApp();
+      await refreshChats();
+      await startSignalListener();
+    } catch (error) {
+      notify(error.message);
+    }
+  });
+}
+
+boot();
+
 
 
