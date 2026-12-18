@@ -2764,7 +2764,7 @@ async function sendAIMessage() {
 
   try {
     const { data, error } = await supabase.functions.invoke(
-      "gramx-ai",
+      "rapid-responder",
       {
         body: {
           messages: aiHistory.slice(-30)
