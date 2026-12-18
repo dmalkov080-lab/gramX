@@ -1,4 +1,5 @@
 
+
 *{box-sizing:border-box}
 body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 70% -20%,#2b1650,transparent 45%),#090812;color:#f7f5ff;font:15px system-ui,-apple-system,Segoe UI,sans-serif}
 .shell{max-width:1180px;margin:auto;padding:22px}
@@ -15,7 +16,7 @@ label{display:block;margin:14px 0;color:#c9c3d9;font-size:13px}
 input{width:100%;margin-top:7px;padding:13px 14px;border:1px solid #383149;border-radius:12px;background:#0d0b16;color:#fff;outline:none}
 input:focus{border-color:#9c61ff}
 button{border:0;border-radius:12px;padding:12px 16px;background:linear-gradient(135deg,#a66aff,#7135e7);color:white;font-weight:650;cursor:pointer}
-button:disabled{opacity:.5;cursor:not-allowed}
+button:disabled{opacity:.4;cursor:not-allowed}
 .secondary{background:#29233b;color:#ded3ff}
 .actions{display:flex;gap:10px;margin-top:18px}
 .actions button{flex:1}
@@ -34,6 +35,8 @@ button:disabled{opacity:.5;cursor:not-allowed}
 .logout{margin-top:auto}
 .conversation{display:flex;flex-direction:column}
 .convhead{padding:2px 4px 14px;border-bottom:1px solid #302a43}
+.call-actions{display:flex;gap:8px}
+.call-icon{width:43px;height:43px;padding:0;font-size:20px;background:#29233b}
 .messages{flex:1;overflow:auto;padding:18px 4px;display:flex;flex-direction:column;gap:10px}
 .bubble{max-width:78%;align-self:flex-start;background:#252137;padding:10px 13px;border-radius:5px 15px 15px 15px;overflow-wrap:anywhere}
 .bubble.mine{align-self:flex-end;background:linear-gradient(135deg,#6736c5,#8749e8);border-radius:15px 5px 15px 15px}
@@ -48,9 +51,27 @@ button:disabled{opacity:.5;cursor:not-allowed}
 .composer input{margin:0}
 .composer button{min-width:48px}
 .empty{margin:auto;color:#9b95b0;text-align:center}
-.notice{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#29233b;border:1px solid #7250a8;padding:10px 16px;border-radius:12px;opacity:0;transition:.2s;max-width:90vw}
+.notice{position:fixed;z-index:100;bottom:18px;left:50%;transform:translateX(-50%);background:#29233b;border:1px solid #7250a8;padding:10px 16px;border-radius:12px;opacity:0;transition:.2s;max-width:90vw;text-align:center}
 .notice.show{opacity:1}
 .foot{text-align:center;color:#706a82;font-size:11px;padding:18px}
+.overlay{position:fixed;inset:0;z-index:50;background:#080611ed;display:flex;align-items:center;justify-content:center;padding:16px}
+.call-card{width:min(420px,100%);background:#171326;border:1px solid #493766;border-radius:25px;padding:32px;text-align:center;box-shadow:0 20px 80px #0009}
+.call-symbol{width:76px;height:76px;margin:0 auto 20px;border-radius:50%;display:grid;place-items:center;background:#39245e;font-size:32px}
+.call-card h2{margin:10px 0}
+.call-buttons{display:flex;gap:12px;margin-top:28px}
+.call-buttons button{flex:1}
+.success{background:#208b61}
+.danger{background:#b73550}
+.active-call{width:min(900px,100%);height:min(90vh,760px);background:#171326;border:1px solid #493766;border-radius:24px;padding:18px;display:flex;flex-direction:column;gap:14px}
+.active-call-top{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.active-call-top h2{margin:4px 0}
+.video-area{position:relative;flex:1;min-height:180px;background:#090812;border-radius:18px;overflow:hidden;display:flex;align-items:center;justify-content:center}
+#remoteVideo{width:100%;height:100%;object-fit:contain}
+#localVideo{position:absolute;right:14px;bottom:14px;width:25%;max-width:190px;aspect-ratio:3/4;object-fit:cover;border:2px solid #a76cff;border-radius:14px;background:#211a30}
+#remoteAudio{display:none}
+#videoPlaceholder{position:absolute;color:#aaa}
+.call-controls{display:flex;justify-content:center;gap:10px;flex-wrap:wrap}
+.call-controls button{flex:1;min-width:120px}
 @media(max-width:700px){
 .shell{padding:12px}
 .layout{grid-template-columns:1fr;height:auto;min-height:0}
@@ -58,4 +79,8 @@ button:disabled{opacity:.5;cursor:not-allowed}
 .conversation{height:65vh;min-height:400px}
 .auth{margin:5vh auto;padding:22px}
 .top{margin-bottom:12px}
+.active-call{height:94vh;padding:12px}
+.call-controls{gap:7px}
+.call-controls button{min-width:42%;padding:11px 8px}
+#localVideo{width:30%}
 }
