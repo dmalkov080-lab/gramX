@@ -1,5 +1,6 @@
 
 
+
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
 
 const SUPABASE_URL = "https://vuroddzspugvodsmrbby.supabase.co";
@@ -7,16 +8,31 @@ const SUPABASE_ANON_KEY = "sb_publishable_N-aYa28YZGYW-Jxb5_5Gxg_0a_JGTjf";
 const BUCKET = "chat-media";
 
 const $ = id => document.getElementById(id);
+const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
-let supabase;
-let user;
-let profile;
+let user = null;
+let profile = null;
 let activeConversation = null;
+let activeFriend = null;
 let realtimeChannel = null;
+let signalChannel = null;
+
 let recorder = null;
 let recordingStream = null;
 let audioChunks = [];
 let sendingMedia = false;
+
+let peer = null;
+let localStream = null;
+let remoteStream = null;
+let currentCall = null;
+let incomingCall = null;
+let callMode = "audio";
+let isCaller = false;
+let muted = false;
+let cameraOff = false;
+let facingMode = "user";
+let pendingCandidates = [];
 
 function notify(message) {
   const n = $("notice");
@@ -96,19 +112,17 @@ async function refreshChats() {
 
     const { data: others } = await supabase
       .from("conversation_members")
-      .select("profiles(username)")
+      .select("user_id,profiles(username)")
       .eq("conversation_id", id)
       .neq("user_id", user.id);
 
-    const title = (others || [])
-      .map(x => x.profiles?.username)
-      .filter(Boolean)
-      .join(", ") || "Избранное";
+    const other = others?.[0];
+    const title = other?.profiles?.username || "Избранное";
 
     const b = document.createElement("button");
     b.className = "chatitem";
     b.innerHTML = `<strong>${escapeText(title)}</strong><span>Открыть переписку</span>`;
-    b.onclick = () => openConversation(id, title, b);
+    b.onclick = () => openConversation(id, title, other?.user_id, b);
     list.append(b);
   }
 
@@ -117,8 +131,9 @@ async function refreshChats() {
   }
 }
 
-async function openConversation(id, title, button) {
+async function openConversation(id, title, friendId, button) {
   activeConversation = id;
+  activeFriend = friendId || null;
 
   document.querySelectorAll(".chatitem")
     .forEach(x => x.classList.remove("active"));
@@ -126,11 +141,13 @@ async function openConversation(id, title, button) {
   button?.classList.add("active");
 
   $("chatTitle").textContent = title;
-  $("chatSubtitle").textContent = "Участники чата могут читать сообщения";
+  $("chatSubtitle").textContent = "Сообщения синхронизируются онлайн";
   $("message").disabled = false;
   $("send").disabled = false;
   $("photoButton").disabled = false;
   $("voiceButton").disabled = false;
+  $("audioCallButton").disabled = !activeFriend;
+  $("videoCallButton").disabled = !activeFriend;
 
   if (realtimeChannel) {
     await supabase.removeChannel(realtimeChannel);
@@ -141,20 +158,14 @@ async function openConversation(id, title, button) {
 
   realtimeChannel = supabase
     .channel("messages-" + id)
-    .on(
-      "postgres_changes",
-      {
-        event: "INSERT",
-        schema: "public",
-        table: "messages",
-        filter: `conversation_id=eq.${id}`
-      },
-      payload => {
-        if (activeConversation === id) {
-          renderMessage(payload.new);
-        }
-      }
-    )
+    .on("postgres_changes", {
+      event: "INSERT",
+      schema: "public",
+      table: "messages",
+      filter: `conversation_id=eq.${id}`
+    }, payload => {
+      if (activeConversation === id) renderMessage(payload.new);
+    })
     .subscribe();
 }
 
@@ -170,9 +181,7 @@ async function loadMessages() {
 
   if (error) return notify(error.message);
 
-  for (const message of data || []) {
-    await renderMessage(message);
-  }
+  for (const message of data || []) await renderMessage(message);
 }
 
 async function renderMessage(m) {
@@ -198,14 +207,12 @@ async function renderMessage(m) {
       img.style.maxWidth = "100%";
       img.style.maxHeight = "320px";
       img.style.borderRadius = "12px";
-      img.style.display = "block";
       d.append(img);
     } else {
       const audio = document.createElement("audio");
       audio.controls = true;
       audio.preload = "metadata";
       audio.src = data.signedUrl;
-      audio.style.maxWidth = "100%";
       d.append(audio);
     }
   } else {
@@ -225,7 +232,6 @@ async function renderMessage(m) {
 
 async function startChat() {
   const username = $("friend").value.trim().toLowerCase();
-
   if (!username) return;
 
   if (username === profile.username) {
@@ -255,11 +261,10 @@ async function startChat() {
 
     if (match) {
       await refreshChats();
-
       const b = [...$("chatList").children]
         .find(x => x.textContent.includes(friend.username));
-
-      return openConversation(row.conversation_id, friend.username, b);
+      $("friend").value = "";
+      return openConversation(row.conversation_id, friend.username, friend.id, b);
     }
   }
 
@@ -281,10 +286,9 @@ async function startChat() {
   if (me) return notify(me.message);
 
   await refreshChats();
-
   const b = $("chatList").lastElementChild;
-  await openConversation(conv.id, friend.username, b);
   $("friend").value = "";
+  await openConversation(conv.id, friend.username, friend.id, b);
 }
 
 async function sendMessage(event) {
@@ -305,7 +309,6 @@ async function sendMessage(event) {
   $("send").disabled = false;
 
   if (error) return notify(error.message);
-
   $("message").value = "";
 }
 
@@ -317,7 +320,7 @@ async function uploadMedia(file, type) {
   }
 
   if (type === "audio" && !file.type.startsWith("audio/")) {
-    return notify("Неподдерживаемый аудиоформат: " + file.type);
+    return notify("Неподдерживаемый аудиоформат.");
   }
 
   if (file.size > 10 * 1024 * 1024) {
@@ -325,7 +328,6 @@ async function uploadMedia(file, type) {
   }
 
   sendingMedia = true;
-
   const conversationId = activeConversation;
   const path = `${conversationId}/${user.id}/${crypto.randomUUID()}`;
 
@@ -334,10 +336,7 @@ async function uploadMedia(file, type) {
   try {
     const { error: uploadError } = await supabase.storage
       .from(BUCKET)
-      .upload(path, file, {
-        contentType: file.type,
-        upsert: false
-      });
+      .upload(path, file, { contentType: file.type, upsert: false });
 
     if (uploadError) throw uploadError;
 
@@ -362,10 +361,6 @@ async function uploadMedia(file, type) {
   }
 }
 
-function choosePhoto() {
-  $("photoInput").click();
-}
-
 function resetRecordingButton() {
   $("voiceButton").textContent = "🎙 Голос";
   $("voiceButton").classList.remove("recording");
@@ -373,38 +368,28 @@ function resetRecordingButton() {
 }
 
 async function startRecording() {
-  if (!activeConversation) {
-    return notify("Сначала открой чат.");
-  }
+  if (!activeConversation) return notify("Сначала открой чат.");
 
   if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
-    return notify("Safari не поддерживает запись через MediaRecorder.");
+    return notify("Запись не поддерживается.");
   }
 
   try {
-    recordingStream = await navigator.mediaDevices.getUserMedia({
-      audio: true
-    });
-
+    recordingStream = await navigator.mediaDevices.getUserMedia({ audio: true });
     audioChunks = [];
 
     let options = {};
-
     if (MediaRecorder.isTypeSupported("audio/mp4")) {
-      options = { mimeType: "audio/mp4" };
-    } else if (MediaRecorder.isTypeSupported("audio/webm;codecs=opus")) {
-      options = { mimeType: "audio/webm;codecs=opus" };
+      options.mimeType = "audio/mp4";
     } else if (MediaRecorder.isTypeSupported("audio/webm")) {
-      options = { mimeType: "audio/webm" };
+      options.mimeType = "audio/webm";
     }
 
     const currentRecorder = new MediaRecorder(recordingStream, options);
     recorder = currentRecorder;
 
     currentRecorder.ondataavailable = event => {
-      if (event.data && event.data.size > 0) {
-        audioChunks.push(event.data);
-      }
+      if (event.data?.size) audioChunks.push(event.data);
     };
 
     currentRecorder.onerror = event => {
@@ -412,107 +397,450 @@ async function startRecording() {
     };
 
     currentRecorder.onstop = async () => {
-      const mimeType =
-        currentRecorder.mimeType ||
-        audioChunks[0]?.type ||
-        "audio/mp4";
-
+      const mimeType = currentRecorder.mimeType || audioChunks[0]?.type || "audio/mp4";
       const blob = new Blob(audioChunks, { type: mimeType });
-      const chunksCount = audioChunks.length;
 
       recordingStream?.getTracks().forEach(track => track.stop());
       recordingStream = null;
       recorder = null;
       audioChunks = [];
-
       resetRecordingButton();
 
-      if (!blob.size) {
-        return notify("Аудиоданные не получены. Safari не сохранил запись.");
-      }
-
-      notify(
-        `Запись получена: ${Math.round(blob.size / 1024)} КБ. Загружаю...`
-      );
+      if (!blob.size) return notify("Аудиоданные не получены.");
 
       const extension = mimeType.includes("webm") ? "webm" : "m4a";
-
-      const file = new File(
-        [blob],
-        `voice-${Date.now()}.${extension}`,
-        { type: mimeType }
-      );
-
+      const file = new File([blob], `voice-${Date.now()}.${extension}`, { type: mimeType });
       await uploadMedia(file, "audio");
     };
 
     currentRecorder.start(1000);
-
-    notify("Запись началась. Формат: " + (currentRecorder.mimeType || "автоматический"));
-
     $("voiceButton").textContent = "■ Стоп";
     $("voiceButton").classList.add("recording");
-
+    notify("Идёт запись. Нажми ещё раз, чтобы отправить.");
   } catch (error) {
     recordingStream?.getTracks().forEach(track => track.stop());
     recordingStream = null;
     recorder = null;
     resetRecordingButton();
-
     notify("Ошибка микрофона: " + error.message);
   }
 }
 
 function stopRecording() {
-  if (!recorder || recorder.state !== "recording") return;
+  if (recorder?.state === "recording") {
+    $("voiceButton").disabled = true;
+    $("voiceButton").textContent = "Обработка...";
+    recorder.stop();
+  }
+}
 
-  $("voiceButton").disabled = true;
-  $("voiceButton").textContent = "Обработка...";
+function choosePhoto() {
+  $("photoInput").click();
+}
+
+/* ЗВОНКИ */
+
+function showIncoming(call) {
+  incomingCall = call;
+  $("incomingName").textContent = call.callerName || "Пользователь";
+  $("incomingType").textContent =
+    call.mode === "video" ? "Входящий видеозвонок" : "Входящий аудиозвонок";
+  $("incomingOverlay").classList.remove("hidden");
+}
+
+function hideIncoming() {
+  $("incomingOverlay").classList.add("hidden");
+}
+
+function showCallScreen(name, mode) {
+  $("callName").textContent = name || "Пользователь";
+  $("callTypeLabel").textContent =
+    mode === "video" ? "Видеозвонок" : "Аудиозвонок";
+  $("callStatus").textContent = "Соединение...";
+  $("callOverlay").classList.remove("hidden");
+}
+
+function setCallStatus(message) {
+  $("callStatus").textContent = message;
+}
+
+async function sendSignal(type, payload = null) {
+  if (!currentCall || !currentCall.recipientId) return;
+
+  const { error } = await supabase.from("call_signals").insert({
+    call_id: currentCall.id,
+    conversation_id: currentCall.conversationId,
+    sender_id: user.id,
+    recipient_id: currentCall.recipientId,
+    signal_type: type,
+    payload
+  });
+
+  if (error) throw error;
+}
+
+async function getMedia(mode) {
+  const constraints = {
+    audio: true,
+    video: mode === "video"
+      ? { facingMode }
+      : false
+  };
+
+  return navigator.mediaDevices.getUserMedia(constraints);
+}
+
+function createPeer() {
+  peer = new RTCPeerConnection({
+    iceServers: [
+      { urls: "stun:stun.l.google.com:19302" },
+      { urls: "stun:stun1.l.google.com:19302" }
+    ]
+  });
+
+  remoteStream = new MediaStream();
+
+  $("remoteVideo").srcObject = remoteStream;
+  $("remoteAudio").srcObject = remoteStream;
+
+  peer.ontrack = event => {
+    event.streams[0]?.getTracks().forEach(track => {
+      if (!remoteStream.getTracks().some(t => t.id === track.id)) {
+        remoteStream.addTrack(track);
+      }
+    });
+
+    $("remoteVideo").play().catch(() => {});
+    $("remoteAudio").play().catch(() => {});
+    $("videoPlaceholder").classList.add("hidden");
+    setCallStatus("На связи");
+  };
+
+  peer.onicecandidate = event => {
+    if (event.candidate) {
+      sendSignal("ice", event.candidate.toJSON()).catch(e => notify(e.message));
+    }
+  };
+
+  peer.onconnectionstatechange = () => {
+    if (!peer) return;
+
+    if (peer.connectionState === "connected") {
+      setCallStatus("На связи");
+    } else if (peer.connectionState === "disconnected") {
+      setCallStatus("Связь прервана...");
+    } else if (peer.connectionState === "failed") {
+      setCallStatus("Не удалось установить связь. Попробуйте ещё раз.");
+    } else if (peer.connectionState === "closed") {
+      setCallStatus("Звонок завершён");
+    }
+  };
+
+  localStream.getTracks().forEach(track => peer.addTrack(track, localStream));
+
+  $("localVideo").srcObject = callMode === "video" ? localStream : null;
+  $("videoPlaceholder").classList.toggle("hidden", callMode === "video");
+}
+
+async function addPendingCandidates() {
+  if (!peer?.remoteDescription) return;
+
+  const candidates = pendingCandidates;
+  pendingCandidates = [];
+
+  for (const candidate of candidates) {
+    try {
+      await peer.addIceCandidate(new RTCIceCandidate(candidate));
+    } catch (error) {
+      console.warn("ICE candidate:", error);
+    }
+  }
+}
+
+async function handleSignal(signal) {
+  if (!signal || signal.sender_id === user.id) return;
+
+  if (signal.signal_type === "offer") {
+    if (currentCall || incomingCall) return;
+
+    const { data: sender } = await supabase
+      .from("profiles")
+      .select("username")
+      .eq("id", signal.sender_id)
+      .maybeSingle();
+
+    showIncoming({
+      id: signal.call_id,
+      conversationId: signal.conversation_id,
+      callerId: signal.sender_id,
+      callerName: sender?.username || "Пользователь",
+      mode: signal.payload?.mode || "audio",
+      offer: signal.payload?.sdp
+    });
+
+    return;
+  }
+
+  if (!currentCall || signal.call_id !== currentCall.id) return;
+
+  if (signal.signal_type === "answer" && isCaller) {
+    await peer.setRemoteDescription(
+      new RTCSessionDescription(signal.payload.sdp)
+    );
+    await addPendingCandidates();
+    setCallStatus("Соединяем...");
+  }
+
+  if (signal.signal_type === "ice") {
+    if (peer?.remoteDescription) {
+      try {
+        await peer.addIceCandidate(new RTCIceCandidate(signal.payload));
+      } catch (error) {
+        console.warn("ICE:", error);
+      }
+    } else {
+      pendingCandidates.push(signal.payload);
+    }
+  }
+
+  if (signal.signal_type === "hangup" || signal.signal_type === "reject") {
+    notify(signal.signal_type === "reject" ? "Звонок отклонён." : "Собеседник завершил звонок.");
+    await cleanupCall(false);
+  }
+}
+
+async function startSignalListener() {
+  if (signalChannel) {
+    await supabase.removeChannel(signalChannel);
+    signalChannel = null;
+  }
+
+  signalChannel = supabase
+    .channel("calls-for-" + user.id)
+    .on("postgres_changes", {
+      event: "INSERT",
+      schema: "public",
+      table: "call_signals",
+      filter: `recipient_id=eq.${user.id}`
+    }, event => {
+      handleSignal(event.new).catch(error => {
+        notify("Ошибка звонка: " + error.message);
+      });
+    })
+    .subscribe(status => {
+      if (status === "SUBSCRIBED") {
+        console.log("Call signals connected");
+      }
+    });
+}
+
+async function startCall(mode) {
+  if (!activeConversation || !activeFriend) {
+    return notify("Сначала открой переписку с пользователем.");
+  }
+
+  if (currentCall || incomingCall) return notify("Уже есть активный звонок.");
+
+  if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) {
+    return notify("Звонки не поддерживаются в этом браузере.");
+  }
+
+  callMode = mode;
+  isCaller = true;
+  pendingCandidates = [];
+
+  currentCall = {
+    id: crypto.randomUUID(),
+    conversationId: activeConversation,
+    recipientId: activeFriend,
+    name: $("chatTitle").textContent
+  };
 
   try {
-    recorder.stop();
+    showCallScreen(currentCall.name, mode);
+    setCallStatus("Запрашиваем доступ к микрофону...");
+
+    localStream = await getMedia(mode);
+    createPeer();
+
+    const offer = await peer.createOffer();
+    await peer.setLocalDescription(offer);
+
+    await sendSignal("offer", {
+      sdp: peer.localDescription,
+      mode,
+      callerName: profile.username
+    });
+
+    setCallStatus("Вызов отправлен. Ожидаем ответа...");
   } catch (error) {
-    resetRecordingButton();
-    notify("Не удалось остановить запись: " + error.message);
+    notify("Не удалось начать звонок: " + error.message);
+    await cleanupCall(false);
   }
 }
 
-async function boot() {
-  supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+async function acceptCall() {
+  if (!incomingCall || currentCall) return;
 
-  const { data: { session } } = await supabase.auth.getSession();
+  const call = incomingCall;
+  hideIncoming();
 
-  if (session) {
-    user = session.user;
+  currentCall = {
+    id: call.id,
+    conversationId: call.conversationId,
+    recipientId: call.callerId,
+    name: call.callerName
+  };
 
+  callMode = call.mode;
+  isCaller = false;
+  pendingCandidates = [];
+
+  try {
+    showCallScreen(call.callerName, call.mode);
+    setCallStatus("Подключаем микрофон и камеру...");
+
+    localStream = await getMedia(call.mode);
+    createPeer();
+
+    await peer.setRemoteDescription(
+      new RTCSessionDescription(call.offer)
+    );
+
+    await addPendingCandidates();
+
+    const answer = await peer.createAnswer();
+    await peer.setLocalDescription(answer);
+
+    await sendSignal("answer", {
+      sdp: peer.localDescription
+    });
+
+    setCallStatus("Соединяем...");
+    incomingCall = null;
+  } catch (error) {
+    notify("Не удалось принять звонок: " + error.message);
+    await cleanupCall(false);
+  }
+}
+
+async function declineCall() {
+  if (!incomingCall) return;
+
+  const call = incomingCall;
+  incomingCall = null;
+  hideIncoming();
+
+  try {
+    await supabase.from("call_signals").insert({
+      call_id: call.id,
+      conversation_id: call.conversationId,
+      sender_id: user.id,
+      recipient_id: call.callerId,
+      signal_type: "reject",
+      payload: null
+    });
+  } catch (error) {
+    notify(error.message);
+  }
+}
+
+async function cleanupCall(sendHangup = true) {
+  const oldCall = currentCall;
+
+  currentCall = null;
+  incomingCall = null;
+  pendingCandidates = [];
+
+  if (sendHangup && oldCall) {
     try {
-      await loadProfile();
-      showApp();
-      await refreshChats();
-    } catch (e) {
-      notify(e.message);
+      await sendSignal("hangup");
+    } catch (error) {
+      console.warn(error);
     }
   }
 
-  supabase.auth.onAuthStateChange(async (_event, session) => {
-    if (!session) {
-      user = null;
-      profile = null;
-      showAuth();
-      return;
-    }
+  if (peer) {
+    peer.ontrack = null;
+    peer.onicecandidate = null;
+    peer.close();
+    peer = null;
+  }
 
-    user = session.user;
+  localStream?.getTracks().forEach(track => track.stop());
+  remoteStream?.getTracks().forEach(track => track.stop());
 
-    try {
-      await loadProfile();
-      showApp();
-      await refreshChats();
-    } catch (e) {
-      notify(e.message);
-    }
+  localStream = null;
+  remoteStream = null;
+
+  $("localVideo").srcObject = null;
+  $("remoteVideo").srcObject = null;
+  $("remoteAudio").srcObject = null;
+
+  $("callOverlay").classList.add("hidden");
+  $("incomingOverlay").classList.add("hidden");
+  $("videoPlaceholder").classList.remove("hidden");
+
+  muted = false;
+  cameraOff = false;
+  $("muteButton").textContent = "🎙 Микрофон";
+  $("cameraButton").textContent = "📷 Камера";
+}
+
+function toggleMute() {
+  if (!localStream) return;
+
+  muted = !muted;
+  localStream.getAudioTracks().forEach(track => {
+    track.enabled = !muted;
   });
+
+  $("muteButton").textContent = muted ? "🔇 Включить звук" : "🎙 Микрофон";
 }
+
+function toggleCamera() {
+  if (!localStream) return;
+
+  const tracks = localStream.getVideoTracks();
+  if (!tracks.length) return notify("Это аудиозвонок.");
+
+  cameraOff = !cameraOff;
+  tracks.forEach(track => track.enabled = !cameraOff);
+
+  $("cameraButton").textContent = cameraOff ? "📷 Включить камеру" : "📷 Камера";
+}
+
+async function switchCamera() {
+  if (!localStream || callMode !== "video") {
+    return notify("Переключение доступно в видеозвонке.");
+  }
+
+  facingMode = facingMode === "user" ? "environment" : "user";
+
+  try {
+    const newStream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode }
+    });
+
+    const newTrack = newStream.getVideoTracks()[0];
+    const sender = peer?.getSenders().find(s => s.track?.kind === "video");
+
+    if (sender) await sender.replaceTrack(newTrack);
+
+    localStream.getVideoTracks().forEach(track => track.stop());
+    localStream.removeTrack(localStream.getVideoTracks()[0]);
+    localStream.addTrack(newTrack);
+
+    $("localVideo").srcObject = localStream;
+    $("localVideo").play().catch(() => {});
+  } catch (error) {
+    facingMode = facingMode === "user" ? "environment" : "user";
+    notify("Не удалось переключить камеру: " + error.message);
+  }
+}
+
+/* АВТОРИЗАЦИЯ И ЗАПУСК */
 
 $("signup").onclick = async () => {
   const email = $("email").value.trim();
@@ -520,11 +848,8 @@ $("signup").onclick = async () => {
 
   const { error } = await supabase.auth.signUp({ email, password });
 
-  if (error) {
-    notify(error.message);
-  } else {
-    notify("Аккаунт создан. Теперь войди.");
-  }
+  if (error) notify(error.message);
+  else notify("Аккаунт создан. Теперь войди.");
 };
 
 $("login").onclick = async () => {
@@ -537,6 +862,7 @@ $("login").onclick = async () => {
 };
 
 $("logout").onclick = async () => {
+  await cleanupCall(false);
   await supabase.auth.signOut();
 };
 
@@ -546,18 +872,66 @@ $("photoButton").onclick = choosePhoto;
 
 $("photoInput").onchange = async event => {
   const file = event.target.files?.[0];
-
   if (file) await uploadMedia(file, "image");
-
   event.target.value = "";
 };
 
 $("voiceButton").onclick = () => {
-  if (recorder?.state === "recording") {
-    stopRecording();
-  } else if (!recorder) {
-    startRecording();
-  }
+  if (recorder?.state === "recording") stopRecording();
+  else if (!recorder) startRecording();
 };
+
+$("audioCallButton").onclick = () => startCall("audio");
+$("videoCallButton").onclick = () => startCall("video");
+$("acceptButton").onclick = acceptCall;
+$("declineButton").onclick = declineCall;
+$("hangupButton").onclick = () => cleanupCall(true);
+$("closeCallButton").onclick = () => notify("Чтобы завершить звонок, нажми «Завершить».");
+$("muteButton").onclick = toggleMute;
+$("cameraButton").onclick = toggleCamera;
+$("switchCameraButton").onclick = switchCamera;
+
+async function boot() {
+  const { data: { session } } = await supabase.auth.getSession();
+
+  if (session) {
+    user = session.user;
+
+    try {
+      await loadProfile();
+      showApp();
+      await refreshChats();
+      await startSignalListener();
+    } catch (error) {
+      notify(error.message);
+    }
+  }
+
+  supabase.auth.onAuthStateChange(async (_event, session) => {
+    if (!session) {
+      user = null;
+      profile = null;
+
+      if (signalChannel) {
+        await supabase.removeChannel(signalChannel);
+        signalChannel = null;
+      }
+
+      showAuth();
+      return;
+    }
+
+    user = session.user;
+
+    try {
+      await loadProfile();
+      showApp();
+      await refreshChats();
+      await startSignalListener();
+    } catch (error) {
+      notify(error.message);
+    }
+  });
+}
 
 boot();
