@@ -7,6 +7,7 @@
 
 
 
+
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
 
 // ==========================================
@@ -618,8 +619,6 @@ async function openConversation(id, title, friendId, button = null) {
     });
 }
 
-// Делегирование событий — обработчик остаётся рабочим,
-// даже когда список чатов полностью перерисовывается.
 function setupChatList() {
   const list = $("chatList");
 
@@ -870,18 +869,80 @@ function createVoicePlayer(container, url) {
 }
 
 // ==========================================
-// NEW CHAT
+// NEW CHAT — UPDATED
 // ==========================================
 
-async function startChat() {
-  const username = $("friend")?.value.trim().toLowerCase();
+function openNewChatPanel() {
+  if (!user || !profile) {
+    notify("Сначала войди в аккаунт.");
+    return;
+  }
+
+  openPanel(`
+    <h2>Новая переписка</h2>
+
+    <p style="opacity:.65;margin-bottom:14px">
+      Введи username пользователя, с которым хочешь общаться.
+    </p>
+
+    <form id="gramxNewChatForm">
+      <input
+        id="gramxNewChatUsername"
+        class="gramx-search"
+        type="text"
+        placeholder="Например: alex123"
+        autocomplete="off"
+        autocapitalize="none"
+        spellcheck="false"
+        required
+      >
+
+      <button type="submit" style="width:100%;margin:8px 0">
+        Начать переписку
+      </button>
+    </form>
+  `);
+
+  const form = $("gramxNewChatForm");
+  const input = $("gramxNewChatUsername");
+
+  form?.addEventListener("submit", async event => {
+    event.preventDefault();
+
+    const username = input?.value.trim();
+
+    if (!username) {
+      notify("Введи username пользователя.");
+      return;
+    }
+
+    try {
+      await startChat(username);
+    } catch (error) {
+      console.error(error);
+      notify("Ошибка: " + getErrorMessage(error));
+    }
+  });
+
+  setTimeout(() => input?.focus(), 150);
+}
+
+async function startChat(usernameOverride = null) {
+  if (!user || !profile) {
+    notify("Сначала войди в аккаунт.");
+    return;
+  }
+
+  const username = String(
+    usernameOverride ?? $("friend")?.value ?? ""
+  ).trim().replace(/^@/, "").toLowerCase();
 
   if (!username) {
     notify("Введи username пользователя.");
     return;
   }
 
-  if (username === profile?.username) {
+  if (username === profile.username) {
     notify("Нельзя начать чат с самим собой.");
     return;
   }
@@ -930,24 +991,32 @@ async function startChat() {
 
       if ($("friend")) $("friend").value = "";
 
-      const button = document.querySelector(
-        `#chatList .chatitem[data-conversation="${CSS.escape(String(row.conversation_id))}"]`
+      closePanel();
+
+      const button = [...document.querySelectorAll(
+        "#chatList .chatitem"
+      )].find(item =>
+        item.dataset.conversation === String(row.conversation_id)
       );
 
-      return openConversation(
+      await openConversation(
         row.conversation_id,
         friend.display_name || friend.username,
         friend.id,
-        button
+        button || null
       );
+
+      notify("Переписка открыта.");
+      return;
     }
   }
 
-  const { data: conversation, error: conversationError } = await supabase
-    .from("conversations")
-    .insert({ created_by: user.id })
-    .select()
-    .single();
+  const { data: conversation, error: conversationError } =
+    await supabase
+      .from("conversations")
+      .insert({ created_by: user.id })
+      .select()
+      .single();
 
   if (conversationError) {
     notify("Не удалось создать чат: " + conversationError.message);
@@ -957,12 +1026,18 @@ async function startChat() {
   const { error: memberError } = await supabase
     .from("conversation_members")
     .insert([
-      { conversation_id: conversation.id, user_id: user.id },
-      { conversation_id: conversation.id, user_id: friend.id }
+      {
+        conversation_id: conversation.id,
+        user_id: user.id
+      },
+      {
+        conversation_id: conversation.id,
+        user_id: friend.id
+      }
     ]);
 
   if (memberError) {
-    notify("Не удалось добавить участников: " + memberError.message);
+    notify("Ошибка добавления участников: " + memberError.message);
     return;
   }
 
@@ -970,16 +1045,22 @@ async function startChat() {
 
   if ($("friend")) $("friend").value = "";
 
-  const button = document.querySelector(
-    `#chatList .chatitem[data-conversation="${CSS.escape(String(conversation.id))}"]`
+  closePanel();
+
+  const button = [...document.querySelectorAll(
+    "#chatList .chatitem"
+  )].find(item =>
+    item.dataset.conversation === String(conversation.id)
   );
 
   await openConversation(
     conversation.id,
     friend.display_name || friend.username,
     friend.id,
-    button
+    button || null
   );
+
+  notify("Новая переписка создана!");
 }
 
 // ==========================================
@@ -2159,10 +2240,27 @@ function setupAuth() {
 }
 
 // ==========================================
-// BUTTON EVENTS
+// BUTTON EVENTS — UPDATED
 // ==========================================
 
 function setupButtons() {
+  // Кнопка ＋ открывает окно новой переписки.
+  const newChatButton =
+    document.querySelector('button[title="Новый чат"]') ||
+    document.querySelector(".sidehead .round-button");
+
+  if (
+    newChatButton &&
+    newChatButton.dataset.gramxNewChat !== "true"
+  ) {
+    newChatButton.dataset.gramxNewChat = "true";
+
+    newChatButton.addEventListener("click", event => {
+      event.preventDefault();
+      openNewChatPanel();
+    });
+  }
+
   $("startChat")?.addEventListener("click", event => {
     event.preventDefault();
     startChat().catch(error => {
@@ -2306,6 +2404,7 @@ boot().catch(error => {
   console.error("[gramX] Boot error:", error);
   notify("Ошибка запуска: " + getErrorMessage(error));
 });
+
 
 
 
