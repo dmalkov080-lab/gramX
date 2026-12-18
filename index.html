@@ -1,9 +1,10 @@
 
+
 <!doctype html>
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#090812">
 <title>gramX</title>
 <link rel="stylesheet" href="style.css">
@@ -37,35 +38,32 @@
     <button id="login" class="secondary">Войти</button>
   </div>
 
-  <p class="tiny muted">Используй уникальный пароль. Не сообщай его друзьям.</p>
+  <p class="tiny muted">Используй уникальный пароль. Не сообщай его другим.</p>
 </section>
 
 <main id="messenger" class="layout hidden">
-
   <aside class="card side">
-    <div class="sidehead">
-      <h2>Сообщения</h2>
-    </div>
-
+    <div class="sidehead"><h2>Сообщения</h2></div>
     <input id="friend" placeholder="Username друга">
     <button id="startChat" class="secondary full">Начать переписку</button>
-
     <div id="chatList" class="chatlist"></div>
-
     <button id="logout" class="logout secondary full">Выйти</button>
   </aside>
 
   <section class="card conversation">
-
     <div class="convhead">
       <div>
         <h2 id="chatTitle">Выбери чат</h2>
         <div class="muted tiny" id="chatSubtitle">Сообщения синхронизируются онлайн</div>
       </div>
+      <div class="call-actions">
+        <button id="audioCallButton" class="call-icon" title="Аудиозвонок" disabled>☎</button>
+        <button id="videoCallButton" class="call-icon" title="Видеозвонок" disabled>▣</button>
+      </div>
     </div>
 
     <div id="messages" class="messages">
-      <div class="empty">Выбери существующий чат или начни новый по username.</div>
+      <div class="empty">Выбери чат или начни новый.</div>
     </div>
 
     <div class="media-tools">
@@ -78,16 +76,56 @@
       <input id="message" maxlength="4000" placeholder="Написать сообщение…" autocomplete="off" disabled>
       <button id="send" disabled>➤</button>
     </form>
-
   </section>
 </main>
+
+<!-- Входящий звонок -->
+<div id="incomingOverlay" class="overlay hidden">
+  <div class="call-card">
+    <div class="call-symbol">☎</div>
+    <div class="muted">Входящий звонок</div>
+    <h2 id="incomingName">Пользователь</h2>
+    <div id="incomingType" class="muted">Аудиозвонок</div>
+    <div class="call-buttons">
+      <button id="declineButton" class="danger">Отклонить</button>
+      <button id="acceptButton" class="success">Принять</button>
+    </div>
+  </div>
+</div>
+
+<!-- Активный звонок -->
+<div id="callOverlay" class="overlay hidden">
+  <div class="active-call">
+    <div class="active-call-top">
+      <div>
+        <div class="muted tiny" id="callTypeLabel">Звонок</div>
+        <h2 id="callName">Пользователь</h2>
+        <div id="callStatus" class="muted">Соединение...</div>
+      </div>
+      <button id="closeCallButton" class="secondary">Свернуть</button>
+    </div>
+
+    <div class="video-area">
+      <video id="remoteVideo" autoplay playsinline></video>
+      <video id="localVideo" autoplay muted playsinline></video>
+      <audio id="remoteAudio" autoplay></audio>
+      <div id="videoPlaceholder">Ожидание собеседника…</div>
+    </div>
+
+    <div class="call-controls">
+      <button id="muteButton" class="secondary">🎙 Микрофон</button>
+      <button id="cameraButton" class="secondary">📷 Камера</button>
+      <button id="switchCameraButton" class="secondary">↻ Камера</button>
+      <button id="hangupButton" class="danger">Завершить</button>
+    </div>
+  </div>
+</div>
 
 <div id="notice" class="notice" role="status"></div>
 
 <footer class="foot">
   gramX · ранняя тестовая версия · Не отправляй личные или чувствительные данные.
 </footer>
-
 </div>
 
 <script type="module" src="app.js"></script>
