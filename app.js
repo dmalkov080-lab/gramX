@@ -2,6 +2,7 @@
 
 
 
+
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
 
 // ==========================================
@@ -2512,6 +2513,29 @@ function installAIStyles() {
   opacity: .5;
   cursor: not-allowed;
 }
+  #gramx-ai-attach {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  font-size: 22px;
+  background: #302b3d;
+  border: 1px solid #625477;
+  border-radius: 12px;
+  color: white;
+  cursor: pointer;
+}
+
+#gramx-ai-attach:hover {
+  background: #493967;
+}
+
+#gramx-ai-file-input {
+  display: none;
+}
 
     .gramx-ai-mic {
       min-width: 46px;
@@ -3530,21 +3554,3 @@ boot().catch(error => {
   console.error("[gramX] Boot error:", error);
   notify("Ошибка запуска: " + getErrorMessage(error));
 });
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
